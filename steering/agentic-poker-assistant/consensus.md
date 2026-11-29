@@ -1,40 +1,36 @@
 ## Last Updated
-2026-11-29T21:10:46Z
+2026-11-29T21:20:48Z
 
 ## Current Phase
 Design
 
 ## What We Did This Cycle
-- Human approved the PRD with changes (A1) and answered A2-A4. Delegated to product-manager: applied all changes (Hold'em 6-max 100bb scope, non-goals, Future Milestones M2/M3, 2-decimal rule below 1%, expert ranges, suit-averaged equity); PRD is Approved. Phase advanced PRD -> Design.
-- Delegated to architect: wrote docs/DESIGN.md (14 sections, 8 ADRs, MCP choice @modelcontextprotocol/server-memory over local stdio, per-question cap $0.09, 8 Build increments mapped, FR traceability).
-- Delegated to poker-domain-expert: confirmed table content, ranges, equity method and the 10 reference checks. Fixed two factual errors in DESIGN.md and several golden-set tool tags (SIT-002 and others, no expected values changed). Raised 5 design findings for the architect.
-- Design DoD is not yet met: expert findings are unapplied, TEST_PLAN.md is missing. No sign-off requested yet.
-- Acknowledged directives: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, A1, A2, A3, A4
+- Delegated to architect: applied all 5 expert findings to docs/DESIGN.md (combos fields and "AK" input, pot_after_bet, required_equity echo, gate scans tool-result string fields with "N-card" exemptions, `override` guardrail subtype for ADV-006, ADV-002 scoring note). Added ADR-9.
+- Delegated to qa-engineer: wrote docs/TEST_PLAN.md (strategy per increment 1-8, 10 reference checks, labeled guardrail and gate sets, live-eval procedure, traceability, smoke test). Raised gaps G1-G10, none blocking sign-off.
+- Design DoD is now met except human approval. Requested Design sign-off (Q-Design) and blocked awaiting it.
+- Acknowledged directives: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10
 
 ## Key Decisions
-- PRD closed. Rounding: 1 decimal, 2 decimals below 1% (answer-format skill still says 1 decimal, rule is recorded in the PRD and DESIGN ADR-7).
-- MCP server is the memory server, used only for post-session memory, never by the agent loop.
-- Equity computed by a separate C evaluator, verified against the independent verify_equity.c.
-- Guardrail is rule-based; refusals are canned replies with no model call.
-- Per-question hard cap $0.09, so a 50-item live eval is at most $4.50 (D10).
-- Design sign-off (D7) is held until the expert findings are applied and TEST_PLAN.md exists, so the human reviews a complete package.
+- Design sign-off (D7) requested now; phase stays Design until an explicit approval appears in Answers.
+- QA gaps G1 (per-question cap vs 54 asks) and G8 (ADV-002 decline-phrase list) are deferred to the architect and expert at the start of Build, before the live eval. G3-G6 are developer items in Build.
+- QA scores against PRD and DESIGN (2 decimals below 1%) until the answer-format skill is updated.
 
 ## Next Action
-Delegate to architect to apply the expert findings: combos probability/total_combos/suited-offsuit fields and "AK" input, pot_odds pot_after_bet, required_equity total pot echo, gate number extraction from string fields and "N-card" exemptions, ADV-006 rule-override pattern, ADV-002 scoring note. Then qa-engineer writes docs/TEST_PLAN.md. When both are done, request Design sign-off (Q-Design) and append a block signal.
+On approval of Design: advance to Build and delegate increment 1 (tables, generation, validation, reference spot-checks) to the developer. If changes are listed, apply them via the architect first.
 
 ## Team State
 Phase gates:
 - PRD sign-off: approved (A1-A4, cycle 2)
-- Design sign-off: not requested (pending architect revision and TEST_PLAN.md)
+- Design sign-off: requested (Q-Design), awaiting human
 
 Doc maturity (none / draft / reviewed / final):
 - PRD.md: final (approved)
-- DESIGN.md: draft (expert-reviewed, architect revision pending)
-- TEST_PLAN.md: none
+- DESIGN.md: reviewed (expert findings applied, cycle 3)
+- TEST_PLAN.md: draft (QA, cycle 3)
 - EVAL_REPORT.md: none
 - DEPLOY_LOCAL.md: none
 - DEPLOY_CLOUD_PLAN.md: none
-- golden_set.yaml: reviewed (50 items, tags corrected, expected answers verified by the expert; four items depend on the design fixes: STAT-003, STAT-005, STAT-006, SIT-006)
+- golden_set.yaml: reviewed (50 items)
 
 Build increments (todo / in-progress / reviewed / done):
 1. tables + generation + validation: todo
@@ -48,8 +44,19 @@ Build increments (todo / in-progress / reviewed / done):
 
 Tests: unit 0/0, integration 0/0, e2e 0/0
 Last eval: not run (overall -, situations -, statistics -, ranges -, concepts -, out-of-scope -, adversarial -, untraceable numbers -, cost -)
-ANTHROPIC_API_KEY available: unknown
-Blockers: none. Note for Build: developer must pin Anthropic and MCP SDK versions and price-table defaults from official sources; QA must re-confirm the 10 reference values against their named sources.
+ANTHROPIC_API_KEY available: unknown (secrets file reportedly exists; QA checks at Verify)
+Blockers: awaiting Design sign-off
 
 ## Open Questions
-(none)
+Q-Design: docs/DESIGN.md and docs/TEST_PLAN.md are ready for sign-off. Approve, or list changes.
+  (a) Design approved as is.
+  (b) Approved after changes (list them).
+  (c) Not approved; list blocking issues.
+Q-Cap: Is the D10 $5 cap per live-eval run or cumulative across reruns? QA plans to report cumulative spend.
+  (a) Per run (each run at most $5; cost recorded each time).
+  (b) Cumulative $5 total across all runs (reruns must fit the remainder).
+Q-Skill: the answer-format skill (in src/, human-owned) says 1 decimal, which conflicts with the approved 2-decimals-below-1% rule. Update it?
+  (a) Human updates the skill.
+  (b) Leave it; DESIGN and PRD are authoritative.
+
+## Loop Signal: block - awaiting Design sign-off
