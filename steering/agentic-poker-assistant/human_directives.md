@@ -26,4 +26,6 @@ A1. PRD: apply these changes, then approved.
 A2. Q-Rounding: (a) allow 2 decimals below 1%.
 A3. Q-Ranges: (a) keep the expert-curated list.
 A4. Q-Equity: (a) keep the suit-averaged table.
+A5. Q-Cap: (b) cumulative $5 across all live-eval runs.
+A6. Q-Skill: (a) answer-format skill updated to the 2-decimals-below-1% rule.
 
