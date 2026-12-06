@@ -1,23 +1,23 @@
 ## Last Updated
-2026-12-06T21:35:56Z
+2026-12-06T21:49:50Z
 
 ## Current Phase
-Build
+Verify
 
 ## What We Did This Cycle
-- QA ran the increment 7 gates: all PASS (881/881, mocked eval 100/100 with 0 untraceable, stub grep 0, secrets and deps clean, no leftover processes). 9 INC7 rows added to TEST_PLAN. Increment 7 is done.
-- Developer built increment 8: api.py (stdlib HTTP server, /health, /chat, /memory, /session/end), `serve` command, config host/port/session_ttl_s, setup.sh (.pth install), smoke_test.py, README.md, 55 new tests including a real-subprocess HTTP e2e. 936/936 passing, smoke PASS, no leftover processes.
-- Architect conformance review: APPROVED (re-ran 936 passed). Eight deviations accepted and recorded as ADR-19; DESIGN 4.3, 4.10, section 7, 10, 11 updated.
+- QA ran the increment 8 gates: all PASS (936/936, smoke PASS, mocked eval 100/100 with 0 untraceable, stub grep 0, secrets and deps clean, no leftover processes, G-T4 independent C check PASS). INC8 rows added to TEST_PLAN. Increment 8 is done.
+- Build DoD checked: all 8 increments done and architect-approved (inc 8 via ADR-19 in cycle 17). Phase advanced Build -> Verify.
+- Raised the D11 Open Question for live eval run 1 and blocked, since approval is required and ANTHROPIC_API_KEY is currently not set in the environment.
 - Acknowledged directives: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, A1-A7
 
 ## Key Decisions
-- Increment 7 is done (QA-verified). Increment 8 is reviewed, not done, until QA runs its gates.
-- ADR-19 accepted: serve starts without a key (/health llm:no_key, /chat 503); .pth file replaces pip install -e; extra error codes and request caps.
-- Advisory logged: /health shares the /chat lock and can wait behind a running question; revisit in Verify or iteration 2.
-- Phase stays Build until QA verifies increment 8. Live eval still needs per-run approval (D11) on reaching Verify. Changes are uncommitted; the loop owns git sync.
+- Build is complete; Verify begins. No live eval is started without explicit human approval (D11).
+- Mocked eval remains a harness check only and does not satisfy the Verify gate.
+- Key handling (D4, D9): the key is not set in the shell; the app loads it from a local key file outside the repo (exists, content not read).
+- tests/integration/ (absent) is to be added during Verify; Deploy-Local items (setup.sh clean-clone, DEPLOY_LOCAL.md, .env.example) stay for that phase.
 
 ## Next Action
-QA runs the increment 8 gates (full suite, HTTP e2e, smoke script, mocked eval, stub grep, no leftover processes, secrets check, INC8 rows in TEST_PLAN) and checks the Build DoD. If green, advance to Verify and raise the D11 Open Question for live eval run 1 (model claude-sonnet-5-5, cumulative spend $0.00) with a block signal.
+After approval of live eval run 1: qa-engineer adds the integration tests, then runs the full suites plus the live eval (claude-sonnet-5-5, within $0.08 per ask and the $4.50 abort line), writes EVAL_REPORT.md; then poker-domain-expert reviews failed or partial items; developer fixes. Until approval arrives, no live work.
 
 ## Team State
 Phase gates:
@@ -26,10 +26,10 @@ Phase gates:
 
 Doc maturity (none / draft / reviewed / final):
 - PRD.md: final
-- DESIGN.md: final (amended cycle 17: ADR-19, 4.3, 4.10, section 7, 10, 11)
-- TEST_PLAN.md: reviewed (INC rows through INC7)
+- DESIGN.md: final
+- TEST_PLAN.md: reviewed (INC rows through INC8)
 - EVAL_REPORT.md: none
-- DEPLOY_LOCAL.md: none (README.md draft exists from increment 8)
+- DEPLOY_LOCAL.md: none (README.md draft exists)
 - DEPLOY_CLOUD_PLAN.md: none
 - golden_set.yaml: reviewed (50 items)
 
@@ -42,12 +42,17 @@ Build increments (todo / in-progress / reviewed / done):
 5. memory (in-session + post-session): done
 6. MCP client: done
 7. terminal client: done
-8. HTTP API + /health: reviewed (QA gates pending)
+8. HTTP API + /health: done
 
-Tests: unit 881/881 QA-verified (936/936 incl. 55 new for increment 8, developer and architect reported); integration 0/0 (directory absent, planned for Verify); e2e 17/17 (9 CLI + 8 HTTP, developer-reported)
-Last eval: not run live (mocked harness check only: 100/100, 0 untraceable; live overall -, situations -, statistics -, ranges -, concepts -, out-of-scope -, adversarial -, untraceable numbers -, cost -); cumulative live spend $0.00
-ANTHROPIC_API_KEY available: unknown (QA checks at Verify; not checked this cycle)
-Blockers: none (minor: increment 1 gate G-T4 independent verify_equity.c compile still not run; Verify must check live thinking/400 behavior, real tokens_in and cache-read share; only one test exercises the real Memory server; /health lock contention advisory; optional later: allow-row for past-tense "playing live" over-refusal; 2 em-dash regex hits in gate.py vs TEST_PLAN section 11 unconfirmed)
+Tests: unit 936/936 QA-verified (includes 55 HTTP); integration 0/0 (directory absent, to be added in Verify); e2e 17/17 (9 CLI + 8 HTTP)
+Last eval: not run live (mocked harness check only: 100/100, 0 untraceable, $0.53 notional; live overall -, situations -, statistics -, ranges -, concepts -, out-of-scope -, adversarial -, untraceable numbers -, cost -); cumulative live spend $0.00
+ANTHROPIC_API_KEY available: no in the shell environment (QA checked, value never read); a local key file outside the repo exists (content not read)
+Blockers: awaiting human approval for live eval run 1 (D11). Minor, for Verify: check live thinking/400 behavior, real tokens_in and cache-read share; only one test exercises the real Memory server; /health shares the /chat lock (advisory); optional allow-row for past-tense "playing live" over-refusal; 2 em-dash regex hits in gate.py vs TEST_PLAN section 11 unconfirmed. Changes are uncommitted; the loop owns git sync.
 
 ## Open Questions
-(none)
+Q-Live1: Live eval run 1 needs your approval (D11). Model: claude-sonnet-5-5. Cumulative live spend so far: $0.00 of the $5 cap (A5). Planned cap for this run: $0.08 per ask, $4.50 abort line. The key is loaded from a local key file outside the repo (not set in the shell). Reply in Answers with one of:
+  (a) "A#. Live eval approved" - run 1 starts next cycle.
+  (b) "A#. Not yet" - hold, with a note on what to change first (e.g. a different model or a lower cap).
+  (c) "A#. Skip the live eval" - not recommended; Verify cannot pass without it (hard gate).
+
+## Loop Signal: block - awaiting human approval for live eval run 1 (D11)
