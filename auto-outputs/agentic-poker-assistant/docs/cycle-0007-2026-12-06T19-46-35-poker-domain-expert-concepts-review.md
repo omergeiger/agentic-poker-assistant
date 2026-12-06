@@ -1,0 +1,2 @@
+# Cycle 7 - poker-domain-expert - concepts.yaml review
+Delegation: review 20 concepts for poker correctness, D1, D2, coverage. Report: no factual errors; 7 wording edits (pot_odds, minimum_defense_frequency clarified; live-table phrasing removed; set_mining, bankroll_variance, spr tightened; header marked reviewed). No digits in text; CON-001..008 and PRD 4.1.6 covered. Tests 357 passed. Verdict: approved.

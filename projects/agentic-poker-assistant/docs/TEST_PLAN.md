@@ -323,6 +323,13 @@ Any failed gate keeps the current phase. Routing: code -> developer, expected an
 | 2026-12-06 | G-T4 | validation check 7 | 26 matchups within 1e-4 of expert (max diff 0.000000); AA, 72o, AKo within 0.5 pp. Not run: independent compile of verify_equity.c (optional) | PASS |
 | 2026-12-06 | G-T5 | tests/test_golden_numbers.py (part of the 113) | passed | PASS |
 | 2026-12-06 | refs | `.venv/bin/python scripts/check_references.py` | references: 21/21 values pass, 10 distinct references pass; QA recomputed 5, 6, 7, 8, 9, 10 from first principles (math.comb, fractions), all agree | PASS |
+| 2026-12-06 | INC2 U-1 | `.venv/bin/python -m pytest -q` | 357 passed in 59.69s, 0 failed, 0 skipped (matches developer report) | PASS |
+| 2026-12-06 | INC2 S-1 | `grep -rnEi "TODO|FIXME|XXX|NotImplementedError|stub" src scripts tests` | only hit is tests/test_no_stubs.py (the checker itself); 0 markers in src/ and scripts/ | PASS |
+| 2026-12-06 | INC2 tables | `git diff --stat -- data/tables`, `git status --short data/tables` | empty (tables unchanged vs git); test_table_validation + test_reference_checks + test_concepts + test_no_stubs + test_tools_envelope: 93 passed | PASS |
+| 2026-12-06 | INC2 refs | `scripts/check_references.py` | references: 21/21 values pass, 10 distinct references pass | PASS |
+| 2026-12-06 | INC2 concepts | tests/test_concepts.py::test_no_digit_anywhere_in_concept_text (concepts.yaml modified, 7 lines) | passed | PASS |
+| 2026-12-06 | INC2 arch changes | read tests/test_tools_native.py, tests/test_tools_envelope.py | landed: hvr tolerance 0.005 (lines 47, 65, 81); 3-combo MC vs exact average test (line 57); AsKs all-combos vs preflop_vs_random.csv within 0.5 pp (line 68); tests/test_tools_envelope.py present (17 tests). Note: files are uncommitted in git | PASS |
+| 2026-12-06 | INC2 process | `ps aux` filter for pytest/uvicorn/serve | 0 processes left; no server started | PASS |
 
 Reference confirmation log (increment 1), retrieved 2026-12-06 with WebFetch/WebSearch:
 

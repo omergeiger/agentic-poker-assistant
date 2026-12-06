@@ -44,9 +44,41 @@ def test_hvr_monte_carlo_is_deterministic_and_close_to_exact(native_bin):
     exact = run_native(native_bin, "hvh", "As", "Ks", "Qh", "Qd")
     exact_eq = (exact["win"] + exact["tie"] / 2) / exact["boards"]
     mc_eq = (first["win"] + first["tie"] / 2) / first["trials"]
-    assert abs(mc_eq - exact_eq) < 0.01
+    assert abs(mc_eq - exact_eq) < 0.005  # about 4 standard errors at 200k trials
     other_seed = run_native(native_bin, "hvr", 7, 200000, "As", "Ks", 0, 1, "Qh", "Qd")
     assert other_seed != first
+
+
+def _exact_preflop_equity(native_bin, hero, villain):
+    out = run_native(native_bin, "hvh", *hero, *villain)
+    return (out["win"] + out["tie"] / 2) / out["boards"]
+
+
+def test_hvr_three_combo_monte_carlo_matches_exact_average(native_bin):
+    """Independent check: each trial draws one combo uniformly, so MC equity = mean of the exact per-combo equities."""
+    hero = ("As", "Ks")
+    combos = [("Qh", "Qd"), ("9c", "9s"), ("Jh", "Td")]
+    exact = sum(_exact_preflop_equity(native_bin, hero, c) for c in combos) / len(combos)
+    out = run_native(native_bin, "hvr", 20260101, 200000, *hero, 0, len(combos), *[c for pair in combos for c in pair])
+    assert out["method"] == "monte_carlo" and out["combos"] == 3
+    mc = (out["win"] + out["tie"] / 2) / out["trials"]
+    assert abs(mc - exact) < 0.005
+
+
+def test_hvr_all_combos_matches_preflop_vs_random_table(native_bin):
+    """AsKs against every non-conflicting combo equals the generated preflop_vs_random AKs row within 0.5 pp."""
+    import csv
+    from itertools import combinations
+    from poker_assistant.cards import ALL_CARDS
+    hero = ("As", "Ks")
+    villains = [c for c in combinations(ALL_CARDS, 2) if not set(c) & set(hero)]
+    assert len(villains) == 1225
+    out = run_native(native_bin, "hvr", 20260101, 200000, *hero, 0, len(villains), *[c for pair in villains for c in pair])
+    assert out["method"] == "monte_carlo" and out["combos"] == 1225
+    mc = (out["win"] + out["tie"] / 2) / out["trials"]
+    with (DEFAULT_TABLES_DIR / "preflop_vs_random.csv").open(newline="", encoding="utf-8") as fh:
+        table = float(next(r for r in csv.DictReader(fh) if r["hand"] == "AKs")["equity"])
+    assert abs(mc - table) < 0.005
 
 
 @pytest.mark.parametrize("args", [
