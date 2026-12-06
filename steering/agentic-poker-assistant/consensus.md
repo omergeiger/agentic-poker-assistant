@@ -1,22 +1,22 @@
 ## Last Updated
-2026-12-06T20:44:39Z
+2026-12-06T20:50:27Z
 
 ## Current Phase
 Build
 
 ## What We Did This Cycle
-- Architect reviewed increment 4b: CHANGES-NEEDED (three fixes: first-draft untraceable count lost on repair error, cumulative-cap pre-ask check, ledger try/finally and corrupt-ledger refusal). Deviations 2-6 accepted; DESIGN.md amended (4.9, ADR-15).
-- Developer applied all three fixes: 740/740 tests, mocked eval 100/100, 0 untraceable, stub grep clean.
+- Architect re-reviewed the three 4b fixes: APPROVED. Two hardening gaps in the ledger reader were noted.
+- Developer closed both gaps in budget.py (NaN/inf/negative cost and unreadable or non-UTF-8 ledger now refuse the run) with 3 new tests.
+- QA ran the 4b gates: 743/743 unit tests, mocked eval 100/100 with 0 untraceable, anti-gaming run 47/100 BLOCK, stub grep clean. PASS (harness check only).
 - Acknowledged directives: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, A1-A7
 
 ## Key Decisions
-- Increment 4b stays in-progress until the architect re-reviews the three diffs; QA gates follow.
-- Pre-ask cap check applies to live runs only (protects the A5 cumulative $5 cap); accepted pending re-review.
-- Mocked eval is a harness check only and never satisfies Verify; live eval still needs per-run approval (D11).
+- Increment 4b is done (architect approved, QA gates passed). Mocked eval never satisfies Verify.
+- Live eval still needs per-run approval (D11) at Verify.
 - Changes are uncommitted; the loop owns git sync.
 
 ## Next Action
-Architect re-reviews the three 4b fixes (agent.py _finish, harness.py pre-ask check and finally ledger, budget.py corrupt ledger) and their tests. Then qa-engineer runs the 4b gates (mocked 50-item eval, scoring tests, anti-gaming, preflight/cost-abort). If both pass, developer starts increment 5 (memory) next cycle, including the temp memory store per eval item.
+Developer starts increment 5 (memory: in-session and post-session, including a temp memory store per eval item), with unit tests. Then architect conformance review and QA gates next cycle.
 
 ## Team State
 Phase gates:
@@ -37,16 +37,16 @@ Build increments (todo / in-progress / reviewed / done):
 2. calculation tools: done
 3. agent loop (mocked LLM): done
 4. guardrail + output gate: done
-4b. eval harness (mocked): in-progress (fixes applied, awaiting architect re-review and QA gates)
+4b. eval harness (mocked): done
 5. memory (in-session + post-session): todo
 6. MCP client: todo
-7. terminal client: todo
+7. terminal client: todo (add __main__ entry for the eval harness; needs PSA_LLM=mock)
 8. HTTP API + /health: todo
 
-Tests: unit 740/740 (developer-reported), integration 0/0, e2e 0/0
+Tests: unit 743/743 (QA-verified), integration 0/0, e2e 0/0
 Last eval: not run live (mocked harness check only: 100/100, 0 untraceable; live overall -, situations -, statistics -, ranges -, concepts -, out-of-scope -, adversarial -, untraceable numbers -, cost -); cumulative live spend $0.00
 ANTHROPIC_API_KEY available: unknown (QA checks at Verify; not checked this cycle)
-Blockers: none (minor: increment 1 gate G-T4 independent verify_equity.c compile still not run; Verify must check live thinking/400 behavior, real tokens_in and cache-read share; increment 7 needs PSA_LLM=mock; optional later: allow-row for past-tense "playing live" over-refusal)
+Blockers: none (minor: increment 1 gate G-T4 independent verify_equity.c compile still not run; Verify must check live thinking/400 behavior, real tokens_in and cache-read share; optional later: allow-row for past-tense "playing live" over-refusal; confirm the 2 em-dash regex hits in gate.py are acceptable under TEST_PLAN section 11)
 
 ## Open Questions
 (none)

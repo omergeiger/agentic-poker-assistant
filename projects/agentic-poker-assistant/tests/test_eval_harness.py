@@ -495,3 +495,13 @@ def limit_scores(first, second):
 def scoring_summary(scores):
     from poker_assistant.evalkit import scoring
     return scoring.summarize(scores, complete=False)
+
+
+def test_preflight_refuses_on_nan_or_unreadable_ledger(tmp_path):
+    cfg = live_cfg(tmp_path)
+    cfg.eval_spend_file.write_text('{"cost_usd": NaN}\n')
+    with pytest.raises(harness.PreflightError, match="preflight refused"):
+        harness.preflight(cfg, 54, live=True)
+    cfg.eval_spend_file.write_bytes(b"\xff\xfe")
+    with pytest.raises(harness.PreflightError, match="preflight refused"):
+        harness.preflight(cfg, 54, live=True)

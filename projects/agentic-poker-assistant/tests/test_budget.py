@@ -77,3 +77,23 @@ def test_corrupt_ledger_line_raises_budget_exhausted(tmp_path):
             spent_total(ledger)
         with pytest.raises(BudgetExhausted):
             eval_abort_line(CFG, ledger)
+
+
+def test_nonfinite_or_negative_cost_is_a_corrupt_ledger(tmp_path):
+    ledger = tmp_path / "l.jsonl"
+    for bad in ('{"cost_usd": NaN}\n', '{"cost_usd": Infinity}\n', '{"cost_usd": -Infinity}\n',
+                '{"cost_usd": -1.0}\n', '{"cost_usd": 2.0}\n{"cost_usd": -0.5}\n'):
+        ledger.write_text(bad)
+        with pytest.raises(BudgetExhausted, match="corrupt"):
+            spent_total(ledger)
+        with pytest.raises(BudgetExhausted):
+            eval_abort_line(CFG, ledger)
+
+
+def test_unreadable_ledger_raises_budget_exhausted(tmp_path):
+    bad_utf8 = tmp_path / "bin.jsonl"
+    bad_utf8.write_bytes(b"\xff\xfe\x00garbage")
+    with pytest.raises(BudgetExhausted):
+        spent_total(bad_utf8)
+    with pytest.raises(BudgetExhausted):
+        spent_total(tmp_path)   # a directory: IsADirectoryError (OSError)

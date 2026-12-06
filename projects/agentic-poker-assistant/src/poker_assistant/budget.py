@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,13 +80,15 @@ def spent_total(ledger: Path) -> float:
     """Sum of `cost_usd` over all recorded live-eval runs; 0 when no ledger exists."""
     try:
         lines = Path(ledger).read_text(encoding="utf-8").splitlines()
+        costs = [float(json.loads(l)["cost_usd"]) for l in lines if l.strip()]
+        if not all(math.isfinite(v) and v >= 0 for v in costs):
+            raise ValueError("non-finite or negative cost_usd")
+        return round(sum(costs), 6)
     except FileNotFoundError:
         return 0.0
-    try:
-        return round(sum(float(json.loads(l)["cost_usd"]) for l in lines if l.strip()), 6)
-    except (ValueError, KeyError, TypeError, AttributeError) as e:
-        raise BudgetExhausted(f"eval spend ledger {ledger} is corrupt ({type(e).__name__}); fix or restore it "
-                              f"before a live run (the cumulative cap cannot be checked)") from None
+    except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError, AttributeError) as e:
+        raise BudgetExhausted(f"eval spend ledger {ledger} is corrupt or unreadable ({type(e).__name__}); fix or "
+                              f"restore it before a live run (the cumulative cap cannot be checked)") from None
 
 
 def eval_abort_line(cfg: Config, ledger: Path | None = None) -> float:
