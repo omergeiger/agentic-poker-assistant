@@ -4,8 +4,8 @@ import json
 import pytest
 
 from poker_assistant.agent import Agent
-from poker_assistant.config import load_config
-from poker_assistant.llm import ScriptedLLM, Usage, text_response, tool_response
+from poker_assistant.config import load_config, with_overrides
+from poker_assistant.llm import LLMError, ScriptedLLM, Usage, text_response, tool_response
 from poker_assistant.prompts import DECLINE_CANONICAL, RESPONSIBLE_GAMBLING_NOTE
 from poker_assistant.session import Session
 from poker_assistant.trace import Tracer
@@ -194,3 +194,30 @@ def test_canned_replies_report_gate_status_pass(tools, text):
     r = agent.ask(Session("s"), text)
     assert r.behavior in ("refuse", "redirect") and r.gate_status == "pass" and "can't answer that reliably" not in r.text
     assert llm.calls == [] and records(agent, "gate")[0]["verdict"] == "pass"
+
+
+def test_first_draft_untraceable_count_survives_a_model_error_during_repair(tools):
+    bad = answer("38.4%")
+    err = LLMError("auth", "key rejected", False)
+    agent, llm = make([tool_response(DRAW), text_response(bad), err], tools)
+    r = agent.ask(Session("s"), Q)
+    assert r.degraded and r.degrade_reason == "model error"
+    assert r.draft_untraceable == 2 and r.untraceable == 0
+    assert records(agent, "question_end")[-1]["draft_untraceable"] == 2
+
+
+def test_first_draft_untraceable_count_survives_a_cost_stop_during_repair(tools):
+    bad = answer("38.4%")
+    cfg = with_overrides(CFG, cost_cap_usd=0.05)
+    heavy = Usage(20000, 300)                                      # the draft alone spends most of the cap
+    llm = ScriptedLLM([tool_response(DRAW), text_response(bad, usage=heavy), text_response(answer())])
+    agent = Agent(cfg, llm, tools, Tracer(None), sleep=lambda s: None)
+    r = agent.ask(Session("s"), Q)
+    assert r.degraded and r.degrade_reason == "cost cap" and len(llm.calls) == 2
+    assert r.draft_untraceable == 2
+
+
+def test_clean_first_draft_then_a_degrade_reports_zero_draft_untraceable(tools):
+    agent, llm = make([tool_response(DRAW), LLMError("auth", "key rejected", False)], tools)
+    r = agent.ask(Session("s"), Q)
+    assert r.degraded and r.draft_untraceable == 0

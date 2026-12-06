@@ -219,6 +219,16 @@ def test_a_clean_run_after_a_clean_repair_still_counts_the_draft_slip(tmp_path):
     assert run.scores[0].untraceable == 2 and run.verdict == "BLOCK"
 
 
+def test_a_model_error_during_repair_still_scores_the_item_0_with_the_draft_slip_counted(tmp_path):
+    golden = write_golden(tmp_path, [BY_ID["STAT-001"]])
+    draft_only = [dict(a, repair_draft=None) for a in WRONG["STAT-001"]]
+    cfg = live_cfg(tmp_path)
+    llm = ScriptedLLM(script_responses(draft_only) + [LLMError("auth", "key rejected", False)])
+    run = run_eval(cfg, "live", approved=True, golden_path=golden, llm=llm, run_id="err", today="2026-12-06")
+    assert run.asks[0].degraded and run.scores[0].untraceable > 0 and run.scores[0].score == 0
+    assert run.summary.untraceable > 0 and run.verdict == "BLOCK"
+
+
 # -- preflight --------------------------------------------------------------------------------------------------------
 
 def test_preflight_passes_at_the_default_cap_and_reports_the_numbers():
@@ -284,17 +294,64 @@ def test_cost_abort_with_scripted_usage_on_the_default_line():
     assert run.asks_run < 54 and run.not_run
 
 
-def test_live_run_aborts_at_the_remaining_budget_and_books_the_actual_cost(tmp_path):
+HEAVY = {"usage": {"input_tokens": 20000, "output_tokens": 300}, "tool_usage": {"input_tokens": 20000, "output_tokens": 50}}
+
+
+def heavy_flat_llm():
+    resp = []
+    for item in ITEMS:
+        resp += script_responses([dict(a, **HEAVY) for a in SCRIPTS.get(item["id"], [])])
+    return ScriptedLLM(resp)
+
+
+def test_live_run_aborts_before_the_cumulative_cap_can_be_passed_and_books_the_actual_cost(tmp_path):
     cfg = live_cfg(tmp_path)
-    cfg.eval_spend_file.write_text(json.dumps({"run_id": "old", "date": "d", "asks": 54, "cost_usd": 4.97}) + "\n")
+    cfg.eval_spend_file.write_text(json.dumps({"run_id": "old", "date": "d", "asks": 54, "cost_usd": 4.00}) + "\n")
     logs: list[str] = []
-    run = run_eval(cfg, "live", approved=True, llm=flat_llm(), run_id="r1", today="2026-12-06", log=logs.append)
-    assert run.aborted and "$0.03 abort line" in run.aborted and run.verdict == "BLOCK" and run.not_run
+    run = run_eval(cfg, "live", approved=True, llm=heavy_flat_llm(), run_id="r1", today="2026-12-06", log=logs.append)
+    assert run.aborted and "cost abort" in run.aborted and run.verdict == "BLOCK" and run.not_run
+    assert run.cost_usd > 0 and 4.00 + run.cost_usd <= 5.00                      # the pre-ask check keeps the total under
+    assert run.cost_usd + cfg.cost_cap_usd > 1.00 or run.asks_run < 54            # stopped because one more ask could pass
     lines = [json.loads(ln) for ln in cfg.eval_spend_file.read_text().splitlines()]
-    assert [ln["run_id"] for ln in lines] == ["old", "r1"] and lines[-1]["cost_usd"] == run.cost_usd > 0.03
+    assert [ln["run_id"] for ln in lines] == ["old", "r1"] and lines[-1]["cost_usd"] == run.cost_usd
     assert lines[-1]["asks"] == run.asks_run and set(lines[-1]) == {"run_id", "date", "asks", "cost_usd"}
     assert any("preflight WARNING" in ln for ln in logs) and any("ABORT" in ln for ln in logs)
     assert "Cumulative live spend including this run" in harness.render_report(run)
+
+
+def test_a_crash_mid_run_still_books_the_spend_in_the_ledger(tmp_path):
+    cfg = live_cfg(tmp_path)
+    llm = flat_llm()
+    real = llm.create
+    state = {"n": 0}
+
+    def flaky(*a, **k):
+        state["n"] += 1
+        if state["n"] > 6:
+            raise KeyboardInterrupt
+        return real(*a, **k)
+    llm.create = flaky
+    with pytest.raises(KeyboardInterrupt):
+        run_eval(cfg, "live", approved=True, llm=llm, run_id="crash", today="2026-12-06")
+    lines = [json.loads(ln) for ln in cfg.eval_spend_file.read_text().splitlines()]
+    assert len(lines) == 1 and lines[0]["run_id"] == "crash" and lines[0]["asks"] >= 1 and lines[0]["cost_usd"] > 0
+
+
+def test_a_corrupt_ledger_line_refuses_the_run_with_exit_2_not_a_traceback(tmp_path):
+    cfg = live_cfg(tmp_path)
+    cfg.eval_spend_file.write_text('{"run_id": "a", "cost_usd": 1.0}\nnot json\n')
+    llm = ScriptedLLM([])
+    with pytest.raises(PreflightError, match="corrupt"):
+        run_eval(cfg, "live", approved=True, llm=llm)
+    assert llm.calls == []
+    out = io.StringIO()
+    code = harness.main(["--mode", "live", "--approve-live"], env={}, out=out, cfg=cfg)
+    assert code == 2 and "corrupt" in out.getvalue() and "Traceback" not in out.getvalue()
+
+
+def test_full_first_live_run_is_not_cut_short_by_the_pre_ask_check(tmp_path):
+    run = run_eval(live_cfg(tmp_path), "live", approved=True, llm=flat_llm(), run_id="first", today="2026-12-06")
+    assert run.aborted is None and run.asks_run == 54 and not run.not_run
 
 
 def test_live_run_with_nothing_left_in_the_ledger_is_refused(tmp_path):

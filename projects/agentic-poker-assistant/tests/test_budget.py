@@ -67,3 +67,13 @@ def test_ledger_cumulative_rule(tmp_path):
     with pytest.raises(BudgetExhausted):
         eval_abort_line(CFG, ledger)
     assert "sk-" not in ledger.read_text()
+
+
+def test_corrupt_ledger_line_raises_budget_exhausted(tmp_path):
+    ledger = tmp_path / "l.jsonl"
+    for bad in ("garbage\n", '{"run_id": "a"}\n', '{"cost_usd": "x"}\n', "[1]\n"):
+        ledger.write_text(bad)
+        with pytest.raises(BudgetExhausted, match="corrupt"):
+            spent_total(ledger)
+        with pytest.raises(BudgetExhausted):
+            eval_abort_line(CFG, ledger)

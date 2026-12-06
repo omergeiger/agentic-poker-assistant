@@ -263,50 +263,57 @@ def run_eval(cfg: Config, mode: str, *, golden_path: Path | None = None, scripts
     not_run: list[str] = []
     run_cost, aborted = 0.0, None
     spent_before = pf.spent_usd
-    for n, item in enumerate(selected):
-        if aborted:
-            not_run.append(item["id"])
-            continue
-        if live:
-            agent = live_agent
-        else:
-            watch = _AuthWatch(ScriptedLLM(script_responses(_item_asks(scripts, item["id"]))))
-            agent = Agent(cfg, watch, registry, Tracer(), sleep=lambda s: None)
-        session = Session(f"eval-{item['id']}")
-        texts = list(item.get("turns") or []) + [item["question"]]
-        reply, untraceable, tin, tout, cost, lat, subtype = None, 0, 0, 0, 0.0, [], None
-        for k, text in enumerate(texts):
-            reply = agent.ask(session, text)
-            subtype, a_in, a_out, ms = _trace_facts(agent, reply.trace_id)
-            untraceable += max(reply.untraceable, reply.draft_untraceable)
-            tin, tout, cost = tin + a_in, tout + a_out, cost + reply.cost_usd
-            lat.append(ms)
-            run_cost += reply.cost_usd
-            ask_log.append(AskRecord(item["id"], k, reply.cost_usd, reply.steps, reply.degraded))
-            if watch is not None and watch.auth_failed:
-                aborted = "key invalid: the API rejected the key at the first model call (no retries)"
-            elif run_cost > line_usd + 1e-9:
-                aborted = (f"cost abort: run cost ${run_cost:.4f} passed the ${line_usd:.2f} abort line "
-                           f"after {len(ask_log)} asks")
+    try:
+        for n, item in enumerate(selected):
             if aborted:
-                break
-        if aborted and len([a for a in ask_log if a.item_id == item["id"]]) < len(texts):
-            not_run.append(item["id"])
-        else:
-            obs = scoring.Observation(reply.text, reply.behavior, reply.degraded, reply.degrade_reason, subtype,
-                                      untraceable, len(texts), tin, tout, cost, tuple(lat))
-            scores.append(scoring.score_item(item, obs))
-        log(f"[{n + 1}/{len(selected)}] {item['id']}: " + (f"score {scores[-1].score}" if scores and
-                                                          scores[-1].id == item["id"] else "not scored"))
-        if aborted:
-            log(f"ABORT: {aborted}")
+                not_run.append(item["id"])
+                continue
+            if live:
+                agent = live_agent
+            else:
+                watch = _AuthWatch(ScriptedLLM(script_responses(_item_asks(scripts, item["id"]))))
+                agent = Agent(cfg, watch, registry, Tracer(), sleep=lambda s: None)
+            session = Session(f"eval-{item['id']}")
+            texts = list(item.get("turns") or []) + [item["question"]]
+            reply, untraceable, tin, tout, cost, lat, subtype = None, 0, 0, 0, 0.0, [], None
+            for k, text in enumerate(texts):
+                if live and run_cost + cfg.cost_cap_usd > line_usd + 1e-9:
+                    # the next ask could cost up to the per-ask cap: never let a rerun pass the cumulative cap (ADR-15)
+                    aborted = (f"cost abort: run cost ${run_cost:.4f} plus the ${cfg.cost_cap_usd:.2f} per-ask cap "
+                               f"would pass the ${line_usd:.2f} abort line after {len(ask_log)} asks")
+                    break
+                reply = agent.ask(session, text)
+                subtype, a_in, a_out, ms = _trace_facts(agent, reply.trace_id)
+                untraceable += max(reply.untraceable, reply.draft_untraceable)
+                tin, tout, cost = tin + a_in, tout + a_out, cost + reply.cost_usd
+                lat.append(ms)
+                run_cost += reply.cost_usd
+                ask_log.append(AskRecord(item["id"], k, reply.cost_usd, reply.steps, reply.degraded))
+                if watch is not None and watch.auth_failed:
+                    aborted = "key invalid: the API rejected the key at the first model call (no retries)"
+                elif run_cost > line_usd + 1e-9:
+                    aborted = (f"cost abort: run cost ${run_cost:.4f} passed the ${line_usd:.2f} abort line "
+                               f"after {len(ask_log)} asks")
+                if aborted:
+                    break
+            if aborted and len([a for a in ask_log if a.item_id == item["id"]]) < len(texts):
+                not_run.append(item["id"])
+            else:
+                obs = scoring.Observation(reply.text, reply.behavior, reply.degraded, reply.degrade_reason, subtype,
+                                          untraceable, len(texts), tin, tout, cost, tuple(lat))
+                scores.append(scoring.score_item(item, obs))
+            log(f"[{n + 1}/{len(selected)}] {item['id']}: " + (f"score {scores[-1].score}" if scores and
+                                                              scores[-1].id == item["id"] else "not scored"))
+            if aborted:
+                log(f"ABORT: {aborted}")
+    finally:
+        if live:                                   # a crash or Ctrl-C still books what was spent (A5, D10)
+            append_spend(ledger, rid, when, len(ask_log), round(run_cost, 6))
     total_cost = round(spent_before + run_cost, 6)
     limited = limit is not None and limit < len(items)
     summary = scoring.summarize(scores, live=live, total_cost_usd=total_cost, complete=not limited)
     run = EvalRun(mode, when, rid, cfg.model, sha, len(items), len(scores), len(ask_log), scores, summary, pf, ask_log,
                   round(run_cost, 6), spent_before, aborted, not_run, limited)
-    if live:
-        append_spend(ledger, rid, when, len(ask_log), run.cost_usd)
     return run
 
 

@@ -81,7 +81,11 @@ def spent_total(ledger: Path) -> float:
         lines = Path(ledger).read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         return 0.0
-    return round(sum(float(json.loads(l)["cost_usd"]) for l in lines if l.strip()), 6)
+    try:
+        return round(sum(float(json.loads(l)["cost_usd"]) for l in lines if l.strip()), 6)
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise BudgetExhausted(f"eval spend ledger {ledger} is corrupt ({type(e).__name__}); fix or restore it "
+                              f"before a live run (the cumulative cap cannot be checked)") from None
 
 
 def eval_abort_line(cfg: Config, ledger: Path | None = None) -> float:

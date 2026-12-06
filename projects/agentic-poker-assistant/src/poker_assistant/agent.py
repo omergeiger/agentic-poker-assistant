@@ -95,7 +95,8 @@ class Agent:
             tool_defs = self.tools.definitions(offered)
             reason = budget.check(estimate_input_tokens(self._system, tool_defs, session.messages))
             if reason:
-                return self._finish(session, trace_id, budget, results, reason)
+                return self._finish(session, trace_id, budget, results, reason,
+                                    draft_untraceable=first_untraceable or 0)
             try:
                 resp, latency_ms = self._call(session, trace_id, budget, tool_defs, retries)
             except LLMError as e:
@@ -105,7 +106,8 @@ class Agent:
                     self.tracer.record(sid, trace_id, "retry", step=budget.steps, result=f"{e.kind}: {e}")
                     continue
                 return self._finish(session, trace_id, budget, results, "model error", detail=str(e),
-                                    message=str(e) if not e.retryable else None)
+                                    message=str(e) if not e.retryable else None,
+                                    draft_untraceable=first_untraceable or 0)
             cost = budget.record_call(resp.usage)
             self.tracer.record(sid, trace_id, "model_call", step=budget.steps, model=self.cfg.model,
                                tokens_in=resp.usage.input_tokens, tokens_out=resp.usage.output_tokens,
@@ -140,7 +142,8 @@ class Agent:
             if retries > self.cfg.max_retries:
                 del session.messages[base + 1:]
                 return self._finish(session, trace_id, budget, results, "model error",
-                                    detail=f"unusable output ({resp.stop_reason})")
+                                    detail=f"unusable output ({resp.stop_reason})",
+                                    draft_untraceable=first_untraceable or 0)
 
     def _call(self, session: Session, trace_id: str, budget: QuestionBudget, tool_defs: list[dict],
               retries: int) -> tuple[LLMResponse, int]:
@@ -220,7 +223,7 @@ class Agent:
         return reply
 
     def _finish(self, session: Session, trace_id: str, budget: QuestionBudget, results: list[dict], reason: str,
-                detail: str = "", message: str | None = None) -> Reply:
+                detail: str = "", message: str | None = None, draft_untraceable: int = 0) -> Reply:
         """Degrade path: deterministic partial answer naming the limit; `message` replaces it for auth errors."""
         text = message or render_partial(results, reason)
         guard = router.Guard("situation")
@@ -237,7 +240,7 @@ class Agent:
             session.messages.append({"role": "user", "content": "(question)"})
         session.messages.append({"role": "assistant", "content": [{"type": "text", "text": text}]})
         reply = Reply(text, trace_id, "answer", "low", round(budget.cost_usd, 6), True, reason, budget.steps,
-                      "", "pass", untraceable, 0)
+                      "", "pass", untraceable, draft_untraceable)
         self._end(session, trace_id, budget, reply)
         return reply
 
