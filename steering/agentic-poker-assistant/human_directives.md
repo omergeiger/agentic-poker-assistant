@@ -10,6 +10,7 @@ D7. Human sign-off is required to leave the PRD phase and the Design phase.
 D8. Python 3.11+ and the Anthropic Python SDK. The model name must be configurable.
 D9. The app passes the key to the Anthropic client explicitly (Anthropic(api_key=...)) after loading it from the env var or a local key file outside the repo. It never writes the key into os.environ or any file, and loop agents never export it in a shell.
 D10. The live eval run is the only planned API spend. Its total cost must stay at or under $5 per run, within the per-question budget set in DESIGN.md, and the actual cost is recorded in EVAL_REPORT.md.
+D11. Every live eval run, including each rerun, needs explicit human approval in Answers ("A#. Live eval approved") before it starts; the orchestrator's go is not enough. On reaching Verify, and before any rerun, raise an Open Question (state the run number, the model, and the cumulative live spend so far) and block. The live eval uses the default model, claude-sonnet-5-5.
 
 ## Cycle Overrides
 
