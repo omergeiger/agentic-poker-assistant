@@ -2,8 +2,8 @@
 JSONL file format), built with the same Python SDK the client uses. Test double only; needs no Node and no network.
 
 Environment (all optional except the file):
-  FAKE_MEMORY_FILE  the JSONL graph file
-  FAKE_CONNECT_LOG  a file that gets one line (the server's pid) per server start
+  FAKE_MEMORY_FILE  the JSONL graph file (default: MEMORY_FILE_PATH, which `open_memory` passes, as the real server reads it)
+  FAKE_CONNECT_LOG  a file that gets one line (the server's pid) per server start (default: `<graph file>.connects`)
   FAKE_CALL_LOG     a file that gets one line per tool call
   FAKE_MODE         ok (default) | slow (read_graph sleeps 5 s) | die (process exits on the first tool call)
                     | drop_tools (the required write tools are not registered)
@@ -15,7 +15,7 @@ from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
-FILE = Path(os.environ["FAKE_MEMORY_FILE"])
+FILE = Path(os.environ.get("FAKE_MEMORY_FILE") or os.environ["MEMORY_FILE_PATH"])
 MODE = os.environ.get("FAKE_MODE", "ok")
 mcp = MCPServer("fake-memory")
 
@@ -117,5 +117,6 @@ if MODE != "drop_tools":
     _write_tools()
 
 if __name__ == "__main__":
-    _append("FAKE_CONNECT_LOG", str(os.getpid()))
+    with open(os.environ.get("FAKE_CONNECT_LOG") or f"{FILE}.connects", "a", encoding="utf-8") as _f:
+        _f.write(f"{os.getpid()}\n")
     mcp.run("stdio")

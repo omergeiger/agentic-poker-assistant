@@ -5,12 +5,13 @@ any other block the API returns, kept as is so the history is replayed unchanged
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
 import anthropic
 
-from .prompts import MEMORY_MARKER
+from .prompts import DECLINE_CANONICAL, MEMORY_MARKER
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,57 @@ class ScriptedLLM:
         if isinstance(item, Exception):
             raise item
         return item
+
+
+_REMEMBER = re.compile(r"\bremember (?:that )?i (?:play|prefer) (?P<value>[^.!?\n]{1,60})", re.IGNORECASE)
+
+
+class MockPolicyLLM:
+    """The model behind `PSA_LLM=mock` (DESIGN 9, ADR-13): a deterministic offline policy, no key, no network, no numbers.
+
+    A message of the form "remember that I play <value>" makes it call `note_preference` (key `game`), so the CLI e2e can
+    check that memory persists across processes; every other message gets a short, number-free, template-conforming
+    answer that also carries the canonical decline phrase, so the output gate passes it. It records `calls` like
+    `ScriptedLLM`."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    @staticmethod
+    def _last_user_text(messages: list[dict]) -> str:
+        for m in reversed(messages):
+            if m.get("role") != "user":
+                continue
+            c = m.get("content")
+            if isinstance(c, str):
+                return c
+            parts = [b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text"]
+            if parts:
+                return "\n".join(parts)
+        return ""
+
+    @staticmethod
+    def _after_tool_result(messages: list[dict]) -> bool:
+        last = messages[-1] if messages else {}
+        c = last.get("content")
+        return last.get("role") == "user" and isinstance(c, list) and any(
+            isinstance(b, dict) and b.get("type") == "tool_result" for b in c)
+
+    def create(self, model: str, system: str, tools: list[dict], messages: list[dict], max_tokens: int,
+               timeout: float, thinking_mode: str | None = None, effort: str | None = None) -> LLMResponse:
+        self.calls.append({"model": model, "system": system, "tools": tools, "messages": [dict(m) for m in messages],
+                           "max_tokens": max_tokens, "timeout": timeout, "thinking_mode": thinking_mode, "effort": effort})
+        if self._after_tool_result(messages):
+            body = "Noted, I will remember that preference for your next sessions."
+        else:
+            match = _REMEMBER.search(self._last_user_text(messages))
+            if match and any(t.get("name") == "note_preference" for t in tools):
+                return tool_response(("note_preference", {"key": "game", "value": match.group("value").strip()}))
+            body = (f"This is the offline mock model, so it gives no numbers. {DECLINE_CANONICAL} "
+                    "Ask again with a live key for a sourced answer.")
+        text = (f"**Answer:** {body}\n\n**Assumptions:** Mock mode, no tools consulted.\n\n"
+                "**Confidence:** low - offline mock model")
+        return text_response(text)
 
 
 def text_response(text: str, stop_reason: str = "end_turn", usage: Usage | None = None) -> LLMResponse:

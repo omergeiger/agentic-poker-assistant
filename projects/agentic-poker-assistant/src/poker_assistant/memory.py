@@ -266,6 +266,7 @@ class MemoryStore:
         if max_hands < 0:
             raise ValueError("max_hands must be 0 or more")
         self.graph, self.max_hands, self._today = graph, max_hands, today
+        self._store_failed = False       # the last operation failed outright (even the JSONL file); cleared by a success
 
     @property
     def memory_degraded(self) -> bool:
@@ -275,6 +276,16 @@ class MemoryStore:
     @property
     def degraded_reason(self) -> str | None:
         return getattr(self.graph, "degraded_reason", None)
+
+    def mcp_status(self) -> str:
+        """`up`, `degraded` or `down` for `/health` (DESIGN 4.3). Never connects: `up` is an MCP-backed store that has not
+        failed (the connection is lazy), `degraded` means the JSONL fallback is serving after an MCP failure, `down` is a
+        file-only store or a store whose last operation failed even on the JSONL file."""
+        if self._store_failed:
+            return "down"
+        if self.memory_degraded:
+            return "degraded"
+        return "up" if isinstance(self.graph, FallbackGraphStore) else "down"
 
     def close(self) -> None:
         """Release the store's resources (stops the MCP server process). Safe to call repeatedly."""
@@ -286,11 +297,17 @@ class MemoryStore:
 
     def _call(self, fn, *args):
         try:
-            return fn(*args)
+            out = fn(*args)
+        except MemoryUnavailable:
+            self._store_failed = True
+            raise
         except MemoryStoreError:
             raise
         except Exception as e:  # noqa: BLE001 - any store/transport failure degrades to session-only memory
+            self._store_failed = True
             raise MemoryUnavailable(f"memory store failed: {type(e).__name__}") from None
+        self._store_failed = False
+        return out
 
     def _graph(self) -> dict[str, list[str]]:
         raw = self._call(self.graph.read_graph)
