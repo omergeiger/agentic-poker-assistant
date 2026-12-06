@@ -41,3 +41,7 @@ memory_backend: mcp
 mcp_command: node
 mcp_args: [mcp/node_modules/@modelcontextprotocol/server-memory/dist/index.js]
 mcp_call_timeout_s: 10
+# HTTP API (DESIGN 4.10): localhost only by default; sessions idle past session_ttl_s are flushed and dropped.
+host: 127.0.0.1
+port: 8787
+session_ttl_s: 3600

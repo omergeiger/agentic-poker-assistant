@@ -1,0 +1,287 @@
+"""HTTP API (DESIGN 4.10, ADR-5, ADR-18, FR-34): stdlib `ThreadingHTTPServer`, one `Service` per process.
+
+Routes: `GET /health`, `POST /chat`, `GET /memory`, `DELETE /memory`, `POST /session/end`. The `Service` owns the one agent,
+the one memory store (`open_memory` called exactly once, `close()` on shutdown), the session table and the lock that
+serializes every agent and store call (single local user, one MCP connection). The guardrail and the output gate run inside
+`Agent.ask`, so a reply over HTTP is the same text the CLI prints. No stack trace and no key material ever leaves the process.
+
+Live mode without a key still starts: `/health` reports `llm: no_key` and `/chat` answers 503 with the clear message.
+"""
+from __future__ import annotations
+
+import json
+import signal
+import sys
+import threading
+import time
+import uuid
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Callable, Mapping, TextIO
+
+from . import __version__
+from .agent import Agent, build_agent
+from .config import Config
+from .llm import MockPolicyLLM
+from .memory import MemoryStore, MemoryStoreError, open_memory, tracer_sink
+from .secrets import DEFAULT_SECRETS_FILE, NO_KEY_MESSAGE, NoApiKeyError, load_api_key
+from .session import Session
+from .table_spec import TABLE_ORDER
+from .trace import Tracer
+
+MAX_MESSAGE_CHARS = 4000
+MAX_BODY_BYTES = 64 * 1024
+MAX_SESSION_ID_CHARS = 100
+MAX_SESSIONS = 50
+MCP_DEGRADED_NOTICE = "Note: memory server unavailable, using the local memory file."
+SESSION_ONLY_NOTICE = "Note: persistent memory is unavailable, this session's memory will not be saved."
+
+Response = tuple[int, dict]
+
+
+def error_body(code: str, message: str, **extra) -> dict:
+    return {"error": {"code": code, "message": message, **extra}}
+
+
+class Service:
+    """All API behavior without any socket code, so handler tests and unit tests share it."""
+
+    def __init__(self, cfg: Config, llm=None, env: Mapping[str, str] | None = None,
+                 secrets_file: Path = DEFAULT_SECRETS_FILE, err: TextIO | None = None,
+                 clock: Callable[[], float] = time.monotonic):
+        self.cfg, self._err, self._clock = cfg, err or sys.stderr, clock
+        self.lock = threading.RLock()
+        self.sessions: dict[str, Session] = {}
+        self._touched: dict[str, float] = {}
+        self._said: set[str] = set()
+        self._closed = False
+        self.agent: Agent | None = None
+        if llm is None and cfg.llm_mode == "mock":
+            llm = MockPolicyLLM()
+        if llm is not None:
+            self.llm_status = "mock" if cfg.llm_mode == "mock" else "live"
+        elif load_api_key(env, secrets_file) is None:
+            self.llm_status = "no_key"
+        else:
+            self.llm_status = "live"
+        if self.llm_status != "no_key":
+            self.agent = build_agent(cfg, llm=llm, env=env, secrets_file=secrets_file)
+        tracer = self.agent.tracer if self.agent else Tracer(cfg.trace_dir)
+        self.memory: MemoryStore = open_memory(cfg, tracer_sink(tracer))      # exactly once per process
+        if self.agent:
+            self.agent.memory = self.memory
+
+    # -- helpers ------------------------------------------------------------------------------------------------------
+
+    def _notice(self) -> None:
+        if self.memory.memory_degraded and "mcp" not in self._said:
+            self._said.add("mcp")
+            print(MCP_DEGRADED_NOTICE, file=self._err, flush=True)
+
+    def _tables_status(self) -> str:
+        missing = [n for n in TABLE_ORDER if not (Path(self.cfg.tables_dir) / f"{n}.csv").is_file()]
+        return "ok" if not missing else "missing"
+
+    def _expire(self) -> None:
+        """Flush and drop sessions idle past `session_ttl_s` (caller holds the lock)."""
+        now = self._clock()
+        for sid in [s for s, t in self._touched.items() if now - t > self.cfg.session_ttl_s]:
+            self._drop(sid)
+
+    def _drop(self, sid: str) -> None:
+        session = self.sessions.pop(sid, None)
+        self._touched.pop(sid, None)
+        if session is not None and self.agent is not None:
+            self.agent.end_session(session)
+
+    def _session(self, sid: str) -> Session:
+        self._expire()
+        session = self.sessions.get(sid)
+        if session is None:
+            while len(self.sessions) >= MAX_SESSIONS:                  # oldest (least recently used) is flushed, then evicted
+                self._drop(min(self._touched, key=self._touched.get))
+            session = self.sessions[sid] = Session(session_id=sid)
+        self._touched[sid] = self._clock()
+        return session
+
+    # -- routes -------------------------------------------------------------------------------------------------------
+
+    def health(self) -> Response:
+        with self.lock:
+            tables = self._tables_status()
+            mcp = self.memory.mcp_status()
+        return 200, {"status": "ok" if tables == "ok" else "degraded", "model": self.cfg.model, "mcp": mcp,
+                     "tables": tables, "version": __version__, "llm": self.llm_status}
+
+    def chat(self, body: object) -> Response:
+        if not isinstance(body, dict):
+            return 400, error_body("bad_request", "body must be a JSON object with session_id and message")
+        sid, message = body.get("session_id"), body.get("message")
+        if not isinstance(sid, str) or not sid.strip() or len(sid) > MAX_SESSION_ID_CHARS:
+            return 400, error_body("bad_request", f"session_id must be a non-empty string of at most {MAX_SESSION_ID_CHARS} characters")
+        if not isinstance(message, str) or not message.strip():
+            return 400, error_body("bad_request", "message must be a non-empty string")
+        if len(message) > MAX_MESSAGE_CHARS:
+            return 400, error_body("bad_request", f"message is longer than {MAX_MESSAGE_CHARS} characters")
+        if self.agent is None:
+            return 503, error_body("no_api_key", NO_KEY_MESSAGE)
+        with self.lock:
+            try:
+                reply = self.agent.ask(self._session(sid), message)
+            except Exception as e:  # noqa: BLE001 - FR-35: generic message plus a trace id, never a stack trace
+                trace_id = "e-" + uuid.uuid4().hex[:12]
+                self.agent.tracer.record(sid, trace_id, "error", error=type(e).__name__)
+                return 500, error_body("internal_error", "unexpected error, see the trace", trace_id=trace_id)
+            self._notice()
+        return 200, {"reply": reply.text, "trace_id": reply.trace_id, "behavior": reply.behavior, "degraded": reply.degraded}
+
+    def get_memory(self) -> Response:
+        with self.lock:
+            try:
+                view = self.memory.view()
+            except MemoryStoreError as e:
+                return 503, error_body("memory_unavailable", f"cannot read memory: {e}")
+            finally:
+                self._notice()
+        return 200, view
+
+    def wipe_memory(self) -> Response:
+        with self.lock:
+            try:
+                result = self.memory.wipe()
+            except MemoryStoreError as e:
+                return 503, error_body("memory_unavailable", f"cannot wipe memory: {e}")
+            finally:
+                self._notice()
+            if not result.verified_empty:
+                return 500, error_body("wipe_unverified", "the wipe could not be verified, memory may not be empty")
+            for s in self.sessions.values():                          # nothing may write the wiped data back at session end
+                s.preferences.clear()
+                s.topics.clear()
+                s.dirty_prefs.clear()
+                s.hand_state.clear()
+        return 200, {"wiped": True}
+
+    def end_session(self, body: object) -> Response:
+        sid = body.get("session_id") if isinstance(body, dict) else None
+        if not isinstance(sid, str) or not sid.strip():
+            return 400, error_body("bad_request", "session_id must be a non-empty string")
+        with self.lock:
+            known = sid in self.sessions
+            self._drop(sid)
+            self._notice()
+        return 200, {"ended": known, "session_id": sid}
+
+    def close(self) -> None:
+        """Flush every open session, then stop the memory server (idempotent)."""
+        with self.lock:
+            if self._closed:
+                return
+            self._closed = True
+            try:
+                for sid in list(self.sessions):
+                    self._drop(sid)
+            finally:
+                self.memory.close()
+
+
+class Handler(BaseHTTPRequestHandler):
+    service: Service
+    server_version = "poker-assistant"
+    protocol_version = "HTTP/1.0"
+
+    def log_message(self, fmt, *args) -> None:       # request line only (no body, no headers); stderr
+        print(f"{self.address_string()} {fmt % args}", file=self.service._err, flush=True)
+
+    def _send(self, status: int, body: dict) -> None:
+        data = json.dumps(body).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _read_json(self) -> tuple[object, Response | None]:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length <= 0 or length > MAX_BODY_BYTES:
+            return None, (400, error_body("bad_request", "a JSON body of at most 64 KB is required"))
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8")), None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None, (400, error_body("bad_request", "invalid JSON"))
+
+    def _route(self, method: str) -> Response:
+        path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        table = {("GET", "/health"): self.service.health, ("GET", "/memory"): self.service.get_memory,
+                 ("DELETE", "/memory"): self.service.wipe_memory}
+        if (method, path) in table:
+            return table[(method, path)]()
+        if (method, path) in (("POST", "/chat"), ("POST", "/session/end")):
+            body, bad = self._read_json()
+            if bad:
+                return bad
+            return self.service.chat(body) if path == "/chat" else self.service.end_session(body)
+        if path in ("/health", "/chat", "/memory", "/session/end"):
+            return 405, error_body("method_not_allowed", f"{method} is not allowed on {path}")
+        return 404, error_body("not_found", f"no such route: {path}")
+
+    def _handle(self, method: str) -> None:
+        try:
+            status, body = self._route(method)
+        except Exception:  # noqa: BLE001 - last resort: generic message, no stack trace
+            status, body = 500, error_body("internal_error", "unexpected error", trace_id="e-" + uuid.uuid4().hex[:12])
+        self._send(status, body)
+
+    def do_GET(self) -> None: self._handle("GET")          # noqa: E704
+    def do_POST(self) -> None: self._handle("POST")        # noqa: E704
+    def do_DELETE(self) -> None: self._handle("DELETE")    # noqa: E704
+    def do_PUT(self) -> None: self._handle("PUT")          # noqa: E704
+
+
+def make_server(service: Service, host: str | None = None, port: int | None = None) -> ThreadingHTTPServer:
+    """Bind (port 0 picks a free port) without serving; the caller runs `serve_forever` and `shutdown`."""
+    handler = type("BoundHandler", (Handler,), {"service": service})
+    server = ThreadingHTTPServer((host or service.cfg.host, service.cfg.port if port is None else port), handler)
+    server.daemon_threads = True
+    return server
+
+
+class _Terminated(Exception):
+    """SIGTERM turned into an exception of the main thread so shutdown runs the normal cleanup."""
+
+
+def serve(cfg: Config, err: TextIO, out: TextIO, env: Mapping[str, str] | None = None, llm=None,
+          secrets_file: Path = DEFAULT_SECRETS_FILE, host: str | None = None, port: int | None = None) -> int:
+    """Run the server in the foreground until Ctrl-C or SIGTERM; flush sessions and close the memory store on every exit.
+    Returns 0 after SIGTERM, 130 after Ctrl-C, 1 when the address cannot be bound."""
+    service = Service(cfg, llm=llm, env=env, secrets_file=secrets_file, err=err)
+    previous = None
+    try:
+        try:
+            server = make_server(service, host, port)
+        except OSError as e:
+            print(f"error: cannot listen on {host or cfg.host}:{cfg.port if port is None else port}: {e.strerror or e}", file=err)
+            return 1
+        if threading.current_thread() is threading.main_thread():
+            def on_term(signum, frame):
+                raise _Terminated()
+            previous = signal.signal(signal.SIGTERM, on_term)
+        bound_host, bound_port = server.server_address[:2]
+        print(f"Serving on http://{bound_host}:{bound_port} (llm: {service.llm_status}). Ctrl-C to stop.", file=out, flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            return 130
+        except _Terminated:
+            return 0
+        finally:
+            server.server_close()
+        return 0
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+        service.close()

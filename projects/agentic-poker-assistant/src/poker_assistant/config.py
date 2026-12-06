@@ -68,6 +68,9 @@ class Config:
     mcp_args: tuple[str, ...]
     mcp_call_timeout_s: float
     root: Path = field(default=PROJECT_ROOT)
+    host: str = "127.0.0.1"
+    port: int = 8787
+    session_ttl_s: float = 3600.0
 
 
 # key -> (env var, caster)
@@ -86,12 +89,13 @@ _ENV = {
     "session_max_turns": ("PSA_SESSION_MAX_TURNS", int), "session_max_chars": ("PSA_SESSION_MAX_CHARS", int),
     "memory_backend": ("PSA_MEMORY_BACKEND", str), "mcp_command": ("PSA_MCP_COMMAND", str),
     "mcp_args": ("PSA_MCP_ARGS", None), "mcp_call_timeout_s": ("PSA_MCP_TIMEOUT_S", float),
+    "host": ("PSA_HOST", str), "port": ("PSA_PORT", int), "session_ttl_s": ("PSA_SESSION_TTL_S", float),
 }
 _PRICE_ENV = {"input_per_mtok": "PSA_PRICE_INPUT_PER_MTOK", "output_per_mtok": "PSA_PRICE_OUTPUT_PER_MTOK",
               "cache_read_mult": "PSA_PRICE_CACHE_READ_MULT", "cache_write_mult": "PSA_PRICE_CACHE_WRITE_MULT"}
 _POSITIVE = ["max_steps", "question_timeout_s", "call_timeout_s", "max_output_tokens", "max_input_tokens_total",
              "max_output_tokens_total", "cost_cap_usd", "eval_cost_cap_usd", "eval_total_cap_usd", "session_max_turns",
-             "session_max_chars", "mcp_call_timeout_s"]
+             "session_max_chars", "mcp_call_timeout_s", "session_ttl_s"]
 
 
 def _args(raw) -> tuple[str, ...]:
@@ -141,6 +145,10 @@ def validate(cfg: Config) -> None:
     for name in _POSITIVE:
         if getattr(cfg, name) <= 0:
             raise ConfigError(f"{name} must be positive")
+    if not cfg.host.strip():
+        raise ConfigError("host must not be empty")
+    if not 0 <= cfg.port <= 65535:
+        raise ConfigError("port must be between 0 and 65535")
     if cfg.max_retries < 0:
         raise ConfigError("max_retries must be 0 or more")
     if cfg.memory_max_hands < 0:

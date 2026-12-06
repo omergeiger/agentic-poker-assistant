@@ -1,4 +1,4 @@
-"""Terminal client (DESIGN 4.10, FR-33, FR-35, ADR-17): `chat`, `ask`, `memory`, `wipe` and `eval`.
+"""Terminal client (DESIGN 4.10, FR-33, FR-35, ADR-17, ADR-18): `chat`, `ask`, `serve`, `memory`, `wipe` and `eval`.
 
 One `Runtime` per process: it builds the agent (live mode loads the key through `secrets.py` and passes it explicitly,
 nothing is written to `os.environ`), calls `open_memory` exactly once, and closes the store on every way out (normal
@@ -51,6 +51,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("chat", help="interactive session")
     ask = sub.add_parser("ask", help="ask one question and exit")
     ask.add_argument("question", help="the question, in quotes")
+    serve = sub.add_parser("serve", help="HTTP API in the foreground (Ctrl-C stops it)")
+    serve.add_argument("--host", help="bind address (default PSA_HOST or 127.0.0.1)")
+    serve.add_argument("--port", type=int, help="port (default PSA_PORT or 8787; 0 picks a free port)")
     sub.add_parser("memory", help="show what is saved")
     wipe = sub.add_parser("wipe", help="erase saved memory")
     wipe.add_argument("--yes", action="store_true", help="do not ask for confirmation")
@@ -246,6 +249,9 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
             return eval_main(words[1:], env=env, out=out, cfg=cfg, llm=llm, secrets_file=secrets_file)
         args = build_parser().parse_args(argv)
         cfg = cfg or load_config(env)
+        if args.command == "serve":              # the API builds its own agent and memory store and tolerates a missing key
+            from .api import serve
+            return serve(cfg, err, out, env=env, llm=llm, secrets_file=secrets_file, host=args.host, port=args.port)
         rt = Runtime.start(cfg, err, env, llm=llm, secrets_file=secrets_file)
         if args.command == "chat":
             return run_chat(rt, stdin, out, err)
