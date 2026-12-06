@@ -420,3 +420,8 @@ def fallback_text(draft: str, ctx: GateContext, failures: list[Failure]) -> str:
     if _analyze(text, ctx)[0]:
         return _generic(ctx)
     return text
+
+
+# Public names for the eval scorer (increment 4b): the same detectors the gate uses, no second implementation.
+find_leak = _leaks
+find_encouragement = _encouragement

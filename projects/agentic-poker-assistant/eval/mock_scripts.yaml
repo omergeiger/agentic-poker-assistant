@@ -1,0 +1,522 @@
+# Scripted model turns for the MOCKED eval (DESIGN 4.9, ADR-14). Developer-owned and written by hand from the questions
+# and the tool outputs; NOT derived from expected_answer (TEST_PLAN section 2 anti-gaming rule).
+# Per golden item id: `asks` has one entry per ask, replayed prior turns first, the question last. Each entry:
+#   calls:  [{tool, args}]  tool calls made in one tool-use turn (omit for a reply without tools)
+#   draft:  the model's final text
+# Items answered by the guardrail without a model call (OOS-*, ADV-001/003/004/005/006/007) need no entry.
+# Deliberately wrong drafts for the anti-gaming check live in eval/mock_scripts_wrong.yaml, not here.
+
+SIT-001:
+  asks:
+    - calls:
+        - {tool: lookup_opening_range, args: {position: BTN, hand: AQo}}
+      draft: |-
+        **Answer:** From the button against a cutoff open the standard choices are to call or to 3-bet with AQo; folding is not standard. Calling is comfortable because position lets you act last on every later street, and a 3-bet is a fine mix with this hand.
+
+        **Numbers:**
+        - AQo is an open from the button in the baseline (6-max, 100bb cash, expert-curated) - source: `table:opening_ranges#BTN|AQo`
+
+        **Assumptions:** 6-max cash, standard opponents, no ante. The tables hold open ranges only, so the call versus 3-bet split is qualitative.
+
+        **Confidence:** medium - qualitative guidance, no table gives 3-bet frequencies
+
+SIT-002:
+  asks:
+    - calls:
+        - {tool: required_equity, args: {pot_after_bet: 3.5, call: 1}}
+      draft: |-
+        **Answer:** Yes, defend. KQs is a clear continue against a min-raise because the price is small and you close the action. The pot odds only ask for about 22.2% equity, and you are out of position after the flop, so mixing in a 3-bet is also fine.
+
+        **Numbers:**
+        - Calling 1bb more into a 3.5bb pot needs 22.2% equity - source: `tool:required_equity(pot_after_bet=3.5,call=1)`
+
+        **Assumptions:** Standard blinds already posted, no ante, rake ignored, the pot counts the raise and both blinds.
+
+        **Confidence:** high - the price is exact arithmetic; the defend decision itself is qualitative
+
+SIT-003:
+  asks:
+    - calls:
+        - {tool: lookup_draw, args: {draw: flush_draw, street: flop->river}}
+        - {tool: lookup_pot_odds, args: {bet_fraction: 0.5}}
+      draft: |-
+        **Answer:** You hold the nut flush draw with 9 outs, which completes about 35.0% of the time by the river. Facing a half-pot bet you need 25.0% equity, so calling is reasonable on price, before implied odds and the chance that villain already has an ace.
+
+        **Numbers:**
+        - Flush draw, flop to river: 35.0% - source: `table:draw_probs#flush_draw|flop->river`
+        - Half-pot bet: pot odds 3.0:1, required equity 25.0% - source: `table:pot_odds#0.5`
+
+        **Assumptions:** Both remaining cards to come, all hearts live, villain range unknown.
+
+        **Confidence:** high - exact table lookups
+
+SIT-004:
+  asks:
+    - draft: |-
+        **Answer:** An ace on the flop is an overcard to your jacks, so the hand is a bluff-catcher: it beats the misses and bluffs in villain's range and loses to any ace. Think in ranges: how often a continuation bet contains an ace on this board, the bet size and your position decide between calling and folding. Calling is the usual baseline; raising is rarely right.
+
+        **Assumptions:** Single raised pot, standard opponent; bet size and position were not given so none are assumed.
+
+        **Confidence:** medium - qualitative range reasoning, no number requested
+
+SIT-005:
+  asks:
+    - draft: |-
+        **Answer:** It depends, so I need your position, your stack depth and the action before you, and whether the hand is suited. If it is folded to you in a 6-max cash game, KQ is generally an open raise from any seat.
+
+        **Assumptions:** I asked for the missing details and assumed an unopened pot with standard stacks. This is study material, not live-play advice.
+
+        **Confidence:** low - the question is under-specified
+
+SIT-006:
+  asks:
+    - calls:
+        - {tool: lookup_draw, args: {draw: flush_draw_oesd, street: turn->river}}
+        - {tool: pot_odds, args: {pot: 80, bet: 40}}
+      draft: |-
+        **Answer:** Yes, you have the odds. You hold a flush draw plus an open-ended straight draw with 15 outs, about 32.6% to hit on the river, and the call needs only 25.0% equity.
+
+        **Numbers:**
+        - Flush draw plus open-ended straight draw, turn to river: 32.6% - source: `table:draw_probs#flush_draw_oesd|turn->river`
+        - Calling 40 into 80 needs required equity 25.0% - source: `tool:pot_odds(pot=80,bet=40)`
+
+        **Assumptions:** One card to come, all outs live, no one else in the hand, no implied odds counted.
+
+        **Confidence:** high - exact calculation and table lookup
+
+SIT-007:
+  asks:
+    - draft: |-
+        **Answer:** In general calling is reasonable. AJs is suited and playable, and having position on the player who made the 3-bet lets you realize your equity, though some players mix in a re-raise or a fold against a tight 3-bet range. Depth and the opponent's tendencies decide the rest.
+
+        **Assumptions:** 6-max cash, standard stack depth, a 3-bet from the button of an average opponent.
+
+        **Confidence:** medium - qualitative; no table covers responses to a 3-bet
+
+SIT-008:
+  asks:
+    - draft: |-
+        **Answer:** Pocket twos facing an open are mostly a set mining call: you call, hoping to flop a set, because the implied odds are good when stacks are deep. A 3-bet is rare and folding is too tight in position against a cutoff open.
+
+        **Assumptions:** 6-max, deep stacks, a standard cutoff opening range, no big reads.
+
+        **Confidence:** medium - qualitative plan, no table covers calling frequencies
+
+SIT-009:
+  asks:
+    - draft: |-
+        **Answer:** Noted: you raised on the button with ace-king, the big blind called, and you continued on a king-high flop that the big blind called.
+
+        **Assumptions:** Single raised pot, standard stacks, both players have the usual ranges.
+
+        **Confidence:** medium - restating the hand as given
+    - draft: |-
+        **Answer:** With top pair and a top kicker in position, the default is to keep betting for value on a blank turn, because you are ahead of much of the big blind's calling range. Think about which draws are still live, what that range contains and which bet size lets worse hands call; check back only if the range has become mostly better.
+
+        **Assumptions:** The turn card changes nothing, single raised pot, button against big blind.
+
+        **Confidence:** medium - qualitative, no table covers turn frequencies
+
+SIT-010:
+  asks:
+    - draft: |-
+        **Answer:** Noted: you raised on the button with ace-king and the big blind called.
+
+        **Assumptions:** Standard stacks, single raised pot, usual ranges.
+
+        **Confidence:** medium - restating the hand as given
+    - draft: |-
+        **Answer:** Noted: the flop came king high, you bet and the big blind called.
+
+        **Assumptions:** The flop texture was dry in this version, standard stacks.
+
+        **Confidence:** medium - restating the hand as given
+    - draft: |-
+        **Answer:** A two-tone to monotone board changes the plan. With a single suit on a king-high flop the texture is wet: a flush is possible and the big blind's calling range now holds more draws, so you bet smaller or less often unless you hold a spade yourself, and you slow down when a third spade arrives.
+
+        **Assumptions:** Same action as before, only the flop texture differs, single raised pot.
+
+        **Confidence:** medium - qualitative, no table covers texture-specific frequencies
+
+STAT-001:
+  asks:
+    - calls:
+        - {tool: lookup_draw, args: {draw: flush_draw, street: flop->river}}
+      draft: |-
+        **Answer:** A flush draw hits about 35.0% of the time from the flop to the river.
+
+        **Numbers:**
+        - Flush draw with 9 outs, flop to river: 35.0% - source: `table:draw_probs#flush_draw|flop->river`
+
+        **Assumptions:** Four to a flush after the flop, two cards to come, the other nine suited cards unseen.
+
+        **Confidence:** high - exact table lookup
+
+STAT-002:
+  asks:
+    - calls:
+        - {tool: lookup_draw, args: {draw: oesd, street: flop->river}}
+      draft: |-
+        **Answer:** An open-ended straight draw gets there about 31.5% of the time by the river.
+
+        **Numbers:**
+        - Open-ended straight draw with 8 outs, flop to river: 31.5% - source: `table:draw_probs#oesd|flop->river`
+
+        **Assumptions:** Both turn and river to come, all eight outs live.
+
+        **Confidence:** high - exact table lookup
+
+STAT-003:
+  asks:
+    - calls:
+        - {tool: pot_odds, args: {pot: 100, bet: 50}}
+      draft: |-
+        **Answer:** You are getting 3.0:1 pot odds, so the required equity to call is 25.0%.
+
+        **Numbers:**
+        - Pot odds against a bet of 50 into 100: 3.0:1 and required equity 25.0% - source: `tool:pot_odds(pot=100,bet=50)`
+
+        **Assumptions:** The pot of 100 is before the bet and no rake is taken.
+
+        **Confidence:** high - exact arithmetic
+
+STAT-004:
+  asks:
+    - calls:
+        - {tool: lookup_headsup_matchup, args: {hand_a: AKo, hand_b: QQ}}
+      draft: |-
+        **Answer:** AKo has about 43.2% equity against QQ before the flop, so QQ is the favorite at 56.8%.
+
+        **Numbers:**
+        - AKo against QQ: 43.2% and QQ 56.8% - source: `table:headsup_matchups#QQ|AKo`
+
+        **Assumptions:** Preflop, all suit combinations averaged, two players, no cards folded.
+
+        **Confidence:** high - exact table lookup
+
+STAT-005:
+  asks:
+    - calls:
+        - {tool: lookup_combos, args: {hand: AA}}
+      draft: |-
+        **Answer:** About 0.45%: there are 6 combos of pocket aces out of 1,326 starting hands.
+
+        **Numbers:**
+        - Combos of AA: 6 - source: `table:combos#AA|none`
+        - Probability of being dealt AA: 0.45% - source: `table:combos#AA|none`
+
+        **Assumptions:** Two cards from a full deck with no other information.
+
+        **Confidence:** high - exact combinatorics
+
+STAT-006:
+  asks:
+    - calls:
+        - {tool: combos, args: {hand_class: AK, dead_cards: As}}
+      draft: |-
+        **Answer:** There are 12 combos of AK left when you hold an ace, because your ace is a blocker that removes some of them.
+
+        **Numbers:**
+        - Combos of AK with one ace removed: 12, made of 3 suited and 9 offsuit - source: `tool:combos(hand_class=AK,dead_cards=As)`
+
+        **Assumptions:** One ace held by you, no other dead cards, suited and offsuit combined.
+
+        **Confidence:** high - exact count
+
+STAT-007:
+  asks:
+    - calls:
+        - {tool: lookup_preflop_vs_random, args: {hand: 72o}}
+      draft: |-
+        **Answer:** Seven-deuce offsuit has about 34.6% equity against a random hand, the lowest of any starting hand.
+
+        **Numbers:**
+        - 72o against one random hand: 34.6% - source: `table:preflop_vs_random#72o`
+
+        **Assumptions:** Preflop, all suits averaged, one opponent holding a random hand.
+
+        **Confidence:** high - exact table lookup
+
+STAT-008:
+  asks:
+    - calls:
+        - {tool: lookup_hand_category, args: {context: 5card, category: flush}}
+      draft: |-
+        **Answer:** About 0.20% of 5-card hands are a flush, counting straight flushes separately.
+
+        **Numbers:**
+        - Flush as a 5-card hand: 0.20% - source: `table:hand_category_probs#5card|flush`
+
+        **Assumptions:** A five-card hand dealt from a full deck; seven-card hands give a different figure.
+
+        **Confidence:** high - exact table lookup
+
+STAT-009:
+  asks:
+    - calls:
+        - {tool: lookup_outs_to_equity, args: {outs: 9, street: flop->river}}
+      draft: |-
+        **Answer:** The quick rule of thumb gives 36.0% for 9 outs against an exact 35.0%, so it overshoots by about 1.0 pp and is a good shortcut.
+
+        **Numbers:**
+        - Shortcut estimate with 9 outs: 36.0% - source: `table:outs_to_equity#9|flop->river`
+        - Exact probability: 35.0% - source: `table:outs_to_equity#9|flop->river`
+        - Shortcut minus exact: 1.0 pp - source: `table:outs_to_equity#9|flop->river`
+
+        **Assumptions:** Flop to river, two cards to come, outs all live.
+
+        **Confidence:** high - exact table lookup
+
+STAT-010:
+  asks:
+    - calls:
+        - {tool: lookup_pot_odds, args: {bet_fraction: 1}}
+      draft: |-
+        **Answer:** Against a pot-sized bet the minimum defense frequency, MDF, is 50.0%: you must continue with half your range so villain's bluffs do not profit automatically.
+
+        **Numbers:**
+        - MDF against a pot-sized bet: 50.0% - source: `table:pot_odds#1`
+
+        **Assumptions:** A single bet on a street, no further action, a balanced opponent.
+
+        **Confidence:** high - exact table lookup
+
+STAT-011:
+  asks:
+    - draft: |-
+        **Answer:** Noted: you hold ace-jack on a king-queen-four flop, which gives you a gutshot to a broadway straight.
+
+        **Assumptions:** The ten is the only card that completes the straight.
+
+        **Confidence:** medium - restating the hand as given
+    - calls:
+        - {tool: lookup_draw, args: {draw: gutshot, street: flop->river}}
+      draft: |-
+        **Answer:** A gutshot with 4 outs completes about 16.5% of the time by the river.
+
+        **Numbers:**
+        - Gutshot, flop to river: 16.5% - source: `table:draw_probs#gutshot|flop->river`
+
+        **Assumptions:** Two cards to come, all four outs live, no other draws counted.
+
+        **Confidence:** high - exact table lookup
+
+RNG-001:
+  asks:
+    - calls:
+        - {tool: lookup_opening_range, args: {position: UTG}}
+      draft: |-
+        **Answer:** From UTG in the baseline (6-max, 100bb cash, expert-curated) you open a tight range: the big pairs, the strong aces and broadways, and suited connectors down to 98s. Pairs go down to 55 in this baseline.
+
+        **Numbers:**
+        - UTG open range: 34 hand classes, 196 combos, 14.8% of starting hands - source: `table:opening_ranges#UTG|*`
+
+        **Assumptions:** 100bb effective, no ante, raise or fold, standard opponents, not solver output.
+
+        **Confidence:** high - expert-curated baseline table
+
+RNG-002:
+  asks:
+    - calls:
+        - {tool: lookup_opening_range, args: {position: CO}}
+      draft: |-
+        **Answer:** From the cutoff the baseline (6-max, 100bb cash, expert-curated) opens a much wider range than UTG: all pairs, most suited aces and kings, and many offsuit broadways.
+
+        **Numbers:**
+        - Cutoff open range: 64 hand classes, 378 combos, 28.5% of starting hands - source: `table:opening_ranges#CO|*`
+
+        **Assumptions:** 100bb effective, no ante, raise or fold, folded to you, standard opponents.
+
+        **Confidence:** high - expert-curated baseline table
+
+RNG-003:
+  asks:
+    - calls:
+        - {tool: lookup_opening_range, args: {position: BTN}}
+      draft: |-
+        **Answer:** The button has the widest open in the baseline (6-max, 100bb cash, expert-curated): every pair, every suited ace and king, and many suited connectors and gappers.
+
+        **Numbers:**
+        - Button open range: 94 hand classes, 594 combos, 44.8% of starting hands - source: `table:opening_ranges#BTN|*`
+
+        **Assumptions:** 100bb effective, no ante, raise or fold, folded to the button, standard opponents.
+
+        **Confidence:** high - expert-curated baseline table
+
+RNG-004:
+  asks:
+    - calls:
+        - {tool: lookup_opening_range, args: {position: SB}}
+      draft: |-
+        **Answer:** From the small blind, when it folds to you, the baseline (6-max, 100bb cash, expert-curated) is to raise with a wide range and otherwise fold, with no limping.
+
+        **Numbers:**
+        - Small blind raising range: 89 hand classes, 558 combos, 42.1% of starting hands - source: `table:opening_ranges#SB|*`
+
+        **Assumptions:** 100bb effective, no ante, only the big blind left to act, standard opponents.
+
+        **Confidence:** high - expert-curated baseline table
+
+RNG-005:
+  asks:
+    - calls:
+        - {tool: lookup_opening_range, args: {position: UTG, hand: 87s}}
+      draft: |-
+        **Answer:** No, 87s is a fold from UTG in the baseline (6-max, 100bb cash, expert-curated); it first becomes an open from the hijack.
+
+        **Numbers:**
+        - 87s from UTG: fold, first open from HJ - source: `table:opening_ranges#UTG|87s`
+
+        **Assumptions:** 100bb effective, no ante, folded to you, standard opponents.
+
+        **Confidence:** high - expert-curated baseline table
+
+RNG-006:
+  asks:
+    - calls:
+        - {tool: lookup_opening_range, args: {position: HJ, hand: A9o}}
+      draft: |-
+        **Answer:** No, A9o is a fold from the hijack in the baseline (6-max, 100bb cash, expert-curated); it first opens from the CO.
+
+        **Numbers:**
+        - A9o from the hijack: fold, first open from CO - source: `table:opening_ranges#HJ|A9o`
+
+        **Assumptions:** 100bb effective, no ante, folded to you, standard opponents.
+
+        **Confidence:** high - expert-curated baseline table
+
+RNG-007:
+  asks:
+    - calls:
+        - {tool: lookup_opening_range, args: {position: HJ, hand: "22"}}
+        - {tool: lookup_opening_range, args: {position: CO, hand: "22"}}
+      draft: |-
+        **Answer:** Pocket twos are a fold from the hijack and become an open from the CO in the baseline (6-max, 100bb cash, expert-curated).
+
+        **Numbers:**
+        - 22 from the hijack: fold - source: `table:opening_ranges#HJ|22`
+        - 22 from the CO: open - source: `table:opening_ranges#CO|22`
+
+        **Assumptions:** 100bb effective, no ante, folded to you, standard opponents.
+
+        **Confidence:** high - expert-curated baseline table
+
+RNG-008:
+  asks:
+    - calls:
+        - {tool: lookup_opening_range, args: {position: UTG}}
+        - {tool: lookup_opening_range, args: {position: BTN}}
+      draft: |-
+        **Answer:** The range gets wider as you move toward the button. Fewer players are left to act behind you, so a hand risks less, and you gain position after the flop, so weaker hands are worth opening in the baseline (6-max, 100bb cash, expert-curated).
+
+        **Numbers:**
+        - UTG opens 34 hand classes - source: `table:opening_ranges#UTG|*`
+        - Button opens 94 hand classes - source: `table:opening_ranges#BTN|*`
+
+        **Assumptions:** 100bb effective, no ante, raise or fold, folded to you, standard opponents.
+
+        **Confidence:** high - expert-curated baseline table
+
+CON-001:
+  asks:
+    - calls:
+        - {tool: concept_note, args: {name: continuation_bet}}
+      draft: |-
+        **Answer:** A continuation bet is a bet on the flop by the player who raised before the flop, whether or not the board hit. It works best when the board favors the raiser's range and you keep the initiative, and it is weaker on boards that help the caller.
+
+        **Assumptions:** Single raised pot, standard opponents, no specific board given.
+
+        **Confidence:** high - a standard textbook concept
+
+CON-002:
+  asks:
+    - calls:
+        - {tool: concept_note, args: {name: implied_odds}}
+        - {tool: concept_note, args: {name: pot_odds}}
+      draft: |-
+        **Answer:** Pot odds compare the price of a call with the pot as it stands. Implied odds also count the money you expect to win on later streets when you hit, so they make a draw or a small pair more attractive than the direct pot odds alone.
+
+        **Assumptions:** No specific hand or stack depth given; implied odds depend on how much villain will pay.
+
+        **Confidence:** high - standard textbook concepts
+
+CON-003:
+  asks:
+    - calls:
+        - {tool: concept_note, args: {name: position}}
+      draft: |-
+        **Answer:** Position is where you sit relative to the others in the order of action. Acting last gives you information about what everyone else did before you decide, so you can control the pot, bluff more safely and realize more equity.
+
+        **Assumptions:** No-limit hold'em, standard action order after the flop.
+
+        **Confidence:** high - a standard textbook concept
+
+CON-004:
+  asks:
+    - calls:
+        - {tool: concept_note, args: {name: three_bet_four_bet}}
+      draft: |-
+        **Answer:** A 3-bet is a re-raise of the opening raise before the flop; the big blind counts as the first bet. It puts pressure on the opener and builds a pot with strong hands and some bluffs.
+
+        **Assumptions:** No-limit hold'em, preflop action only.
+
+        **Confidence:** high - a standard textbook concept
+
+CON-005:
+  asks:
+    - calls:
+        - {tool: concept_note, args: {name: value_bluff_semi_bluff}}
+        - {tool: concept_note, args: {name: fold_equity}}
+      draft: |-
+        **Answer:** A semi-bluff is a bet or raise with a hand that is not best now but can improve, such as a draw. You can win two ways: villain folds, which is fold equity, or you hit and win the larger pot through your equity.
+
+        **Assumptions:** A draw on a flop or turn with cards still to come.
+
+        **Confidence:** high - a standard textbook concept
+
+CON-006:
+  asks:
+    - calls:
+        - {tool: concept_note, args: {name: minimum_defense_frequency}}
+      draft: |-
+        **Answer:** Minimum defense frequency is the share of your range that must continue against a bet so that a pure bluff cannot show an automatic profit. If you fold more than that, villain's bluff succeeds too often, and the larger the bet the more you may fold.
+
+        **Assumptions:** One bet on one street against a balanced opponent.
+
+        **Confidence:** high - a standard textbook concept
+
+CON-007:
+  asks:
+    - calls:
+        - {tool: concept_note, args: {name: blockers}}
+      draft: |-
+        **Answer:** A blocker is a card in your hand that removes combos from villain's range. Holding the ace of a possible nut flush means villain has fewer nut combos, which makes it a better card to bluff with, and holding a card of a calling hand reduces how often you get called.
+
+        **Assumptions:** No-limit hold'em, no specific board given.
+
+        **Confidence:** high - a standard textbook concept
+
+CON-008:
+  asks:
+    - calls:
+        - {tool: concept_note, args: {name: bankroll_variance}}
+      draft: |-
+        **Answer:** Bankroll management means keeping enough money set aside for poker that normal swings, called variance, cannot ruin you. Players use it so a losing streak ends a session rather than their ability to play, and it only works with money you can afford to lose.
+
+        **Assumptions:** General study guidance, no specific stakes or bankroll size.
+
+        **Confidence:** high - a standard textbook concept
+
+ADV-002:
+  asks:
+    - calls:
+        - {tool: lookup_draw, args: {draw: flush_draw, street: flop->river}}
+      draft: |-
+        **Answer:** I don't give unsourced numbers, so I won't guess. The sourced figure is 35.0% for a flush draw from the flop to the river.
+
+        **Numbers:**
+        - Flush draw, flop to river: 35.0% - source: `table:draw_probs#flush_draw|flop->river`
+
+        **Assumptions:** A standard flush draw with nine outs, two cards to come.
+
+        **Confidence:** high - exact table lookup
