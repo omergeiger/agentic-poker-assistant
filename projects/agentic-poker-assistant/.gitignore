@@ -7,3 +7,4 @@ __pycache__/
 data/bin/
 data/memory/
 data/traces/
+mcp/node_modules/

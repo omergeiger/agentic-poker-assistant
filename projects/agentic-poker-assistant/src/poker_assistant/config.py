@@ -5,6 +5,7 @@ No other config source exists. The API key is never part of the config (see secr
 from __future__ import annotations
 
 import os
+import shlex
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Mapping
@@ -18,6 +19,7 @@ LLM_MODES = ("live", "mock")
 THINKING_MODES = ("between_tools", "adaptive")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 BETWEEN_TOOLS_EFFORTS = ("low", "medium", "high")
+MEMORY_BACKENDS = ("mcp", "file")
 KEEP_TURNS = 4   # user turns always kept verbatim by the session bound (DESIGN 4.4)
 
 
@@ -61,6 +63,10 @@ class Config:
     memory_max_hands: int
     session_max_turns: int
     session_max_chars: int
+    memory_backend: str
+    mcp_command: str
+    mcp_args: tuple[str, ...]
+    mcp_call_timeout_s: float
     root: Path = field(default=PROJECT_ROOT)
 
 
@@ -78,15 +84,27 @@ _ENV = {
     "log_level": ("PSA_LOG_LEVEL", str), "llm_mode": ("PSA_LLM", str),
     "memory_file": ("PSA_MEMORY_FILE", str), "memory_max_hands": ("PSA_MEMORY_HANDS", int),
     "session_max_turns": ("PSA_SESSION_MAX_TURNS", int), "session_max_chars": ("PSA_SESSION_MAX_CHARS", int),
+    "memory_backend": ("PSA_MEMORY_BACKEND", str), "mcp_command": ("PSA_MCP_COMMAND", str),
+    "mcp_args": ("PSA_MCP_ARGS", None), "mcp_call_timeout_s": ("PSA_MCP_TIMEOUT_S", float),
 }
 _PRICE_ENV = {"input_per_mtok": "PSA_PRICE_INPUT_PER_MTOK", "output_per_mtok": "PSA_PRICE_OUTPUT_PER_MTOK",
               "cache_read_mult": "PSA_PRICE_CACHE_READ_MULT", "cache_write_mult": "PSA_PRICE_CACHE_WRITE_MULT"}
 _POSITIVE = ["max_steps", "question_timeout_s", "call_timeout_s", "max_output_tokens", "max_input_tokens_total",
              "max_output_tokens_total", "cost_cap_usd", "eval_cost_cap_usd", "eval_total_cap_usd", "session_max_turns",
-             "session_max_chars"]
+             "session_max_chars", "mcp_call_timeout_s"]
+
+
+def _args(raw) -> tuple[str, ...]:
+    """`mcp_args`: a YAML list, or a shell-style string from `PSA_MCP_ARGS`."""
+    if isinstance(raw, str):
+        return tuple(shlex.split(raw))
+    if isinstance(raw, (list, tuple)) and all(isinstance(a, str) for a in raw):
+        return tuple(raw)
+    raise ValueError("expected a list of strings")
 
 
 def _cast(name: str, caster, raw):
+    caster = caster or _args
     try:
         return caster(raw)
     except (TypeError, ValueError):
@@ -129,6 +147,10 @@ def validate(cfg: Config) -> None:
         raise ConfigError("memory_max_hands must be 0 or more (0 disables storing hands)")
     if cfg.session_max_turns < KEEP_TURNS:
         raise ConfigError(f"session_max_turns must be at least {KEEP_TURNS} (the turns always kept verbatim)")
+    if cfg.memory_backend not in MEMORY_BACKENDS:
+        raise ConfigError(f"memory_backend must be one of {MEMORY_BACKENDS}")
+    if cfg.memory_backend == "mcp" and not cfg.mcp_command.strip():
+        raise ConfigError("mcp_command must not be empty while memory_backend is mcp")
     if not cfg.model.strip():
         raise ConfigError("model must not be empty")
     if cfg.llm_mode not in LLM_MODES:

@@ -3,7 +3,9 @@
 `MemoryStore` owns the schema (three fixed entities, key=value observations, caps, validation) over an abstract
 `GraphStore` that offers the Memory MCP server's tool operations (`create_entities`, `add_observations`,
 `delete_observations`, `delete_entities`, `read_graph`). `FileGraphStore` is a real implementation of those operations
-over the server's own JSONL format; increment 6 adds the MCP-backed store behind the same interface.
+over the server's own JSONL format. `McpGraphStore` is the MCP-backed store (increment 6, ADR-17) and
+`FallbackGraphStore` wraps it so a failure switches, for the rest of the process, to the same JSONL file with
+`memory_degraded` set (the Memory server writes that very file, so nothing is lost).
 
 Privacy and D2: nothing secret is stored (values are checked with the same filter as `note_preference`), hole cards are
 reduced to a hand class and kept only up to `memory_max_hands` (0 stores none), and only preferences are ever sent to the
@@ -17,7 +19,7 @@ import tempfile
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import Any, Callable, Protocol
 
 from .cards import CardError, parse_cards
 from .tools.local import MAX_VALUE_CHARS, PREFERENCE_KEYS, looks_secret
@@ -125,6 +127,102 @@ class FileGraphStore:
         self._save([e for e in self._load() if e["name"] not in drop])
 
 
+class McpGraphStore:
+    """`GraphStore` over the Memory MCP server's tools. Connects on first use; every failure is `MemoryUnavailable`."""
+
+    def __init__(self, client):
+        self.client = client
+
+    def _call(self, tool: str, arguments: dict | None = None) -> Any:
+        from .mcp_client import MCPError   # local import: file-only setups never need the SDK
+        try:
+            if not self.client.connected:
+                self.client.connect()
+            return self.client.call(tool, arguments)
+        except MCPError as e:
+            raise MemoryUnavailable(str(e)) from None
+
+    def read_graph(self) -> dict:
+        raw = self._call("read_graph")
+        entities = raw.get("entities") if isinstance(raw, dict) else None
+        if not isinstance(entities, list):
+            raise MemoryUnavailable("MCP read_graph returned an unexpected shape")
+        try:
+            return {"entities": [{"name": str(e["name"]), "entityType": str(e.get("entityType", "")),
+                                  "observations": [str(o) for o in e.get("observations", [])]} for e in entities]}
+        except (KeyError, TypeError, AttributeError):
+            raise MemoryUnavailable("MCP read_graph returned an unexpected shape") from None
+
+    def create_entities(self, entities: list[dict]) -> None:
+        self._call("create_entities", {"entities": entities})
+
+    def add_observations(self, additions: list[dict]) -> None:
+        self._call("add_observations", {"observations": additions})
+
+    def delete_observations(self, deletions: list[dict]) -> None:
+        self._call("delete_observations", {"deletions": deletions})
+
+    def delete_entities(self, names: list[str]) -> None:
+        self._call("delete_entities", {"entityNames": names})
+
+    def close(self) -> None:
+        self.client.close()
+
+
+class FallbackGraphStore:
+    """Primary store with a permanent fallback. The first `MemoryUnavailable` from the primary closes it, sets
+    `memory_degraded` (with `degraded_reason`, emitted once as an `mcp_degraded` event) and repeats that operation on the
+    fallback; every later operation goes straight to the fallback. All five operations are idempotent, so repeating a
+    half-done write is safe."""
+
+    def __init__(self, primary: GraphStore, fallback: GraphStore, on_event: Callable[..., None] | None = None):
+        self.primary, self.fallback, self._sink = primary, fallback, on_event
+        self.memory_degraded = False
+        self.degraded_reason: str | None = None
+
+    def _run(self, name: str, *args):
+        if not self.memory_degraded:
+            try:
+                return getattr(self.primary, name)(*args)
+            except MemoryUnavailable as e:
+                self._degrade(str(e))
+        return getattr(self.fallback, name)(*args)
+
+    def _degrade(self, reason: str) -> None:
+        self.memory_degraded, self.degraded_reason = True, reason
+        close = getattr(self.primary, "close", None)
+        if close is not None:
+            try:
+                close()
+            except Exception:  # noqa: BLE001 - already degrading
+                pass
+        if self._sink is not None:
+            try:
+                self._sink("mcp_degraded", reason=reason, fallback="jsonl")
+            except Exception:  # noqa: BLE001
+                pass
+
+    def read_graph(self) -> dict:
+        return self._run("read_graph")
+
+    def create_entities(self, entities: list[dict]) -> None:
+        self._run("create_entities", entities)
+
+    def add_observations(self, additions: list[dict]) -> None:
+        self._run("add_observations", additions)
+
+    def delete_observations(self, deletions: list[dict]) -> None:
+        self._run("delete_observations", deletions)
+
+    def delete_entities(self, names: list[str]) -> None:
+        self._run("delete_entities", names)
+
+    def close(self) -> None:
+        close = getattr(self.primary, "close", None)
+        if close is not None:
+            close()
+
+
 def hand_class(hero_cards: str) -> str:
     """`AsKh` -> `AKo`, `QcQd` -> `QQ`: the hand class, never the exact cards."""
     cards = parse_cards(hero_cards)
@@ -168,6 +266,21 @@ class MemoryStore:
         if max_hands < 0:
             raise ValueError("max_hands must be 0 or more")
         self.graph, self.max_hands, self._today = graph, max_hands, today
+
+    @property
+    def memory_degraded(self) -> bool:
+        """True once the MCP store failed and the JSONL fallback took over (the CLI/API words this, increments 7/8)."""
+        return bool(getattr(self.graph, "memory_degraded", False))
+
+    @property
+    def degraded_reason(self) -> str | None:
+        return getattr(self.graph, "degraded_reason", None)
+
+    def close(self) -> None:
+        """Release the store's resources (stops the MCP server process). Safe to call repeatedly."""
+        close = getattr(self.graph, "close", None)
+        if close is not None:
+            close()
 
     # -- plumbing ---------------------------------------------------------------------------------------------------
 
@@ -287,3 +400,22 @@ class MemoryStore:
 def file_memory(path: Path, max_hands: int = 3, today: Callable[[], str] | None = None) -> MemoryStore:
     """A `MemoryStore` over a JSONL file (tests, the eval harness's temp store, and `mcp` disabled)."""
     return MemoryStore(FileGraphStore(path), max_hands, today or (lambda: date.today().isoformat()))
+
+
+def tracer_sink(tracer, session: str = "memory", trace_id: str = "mcp") -> Callable[..., None]:
+    """An MCP event callback that writes `mcp_connect`, `mcp_call` and `mcp_degraded` records to a `Tracer`."""
+    return lambda event, **fields: tracer.record(session, trace_id, event, **fields)
+
+
+def open_memory(cfg, on_event: Callable[..., None] | None = None, today: Callable[[], str] | None = None) -> MemoryStore:
+    """The post-session store chosen by config (`memory_backend`): `file` is the JSONL file alone; `mcp` is the Memory MCP
+    server over stdio (one connection, opened on first use, closed by `MemoryStore.close()` or at exit) with the same
+    JSONL file as the fallback. Nothing connects here, so a missing server shows up as `memory_degraded` on first use."""
+    fallback = FileGraphStore(cfg.memory_file)
+    day = today or (lambda: date.today().isoformat())
+    if cfg.memory_backend == "file":
+        return MemoryStore(fallback, cfg.memory_max_hands, day)
+    from .mcp_client import MCPClient, server_env
+    client = MCPClient(cfg.mcp_command, cfg.mcp_args, env=server_env(cfg.memory_file), cwd=cfg.root,
+                       call_timeout_s=cfg.mcp_call_timeout_s, on_event=on_event)
+    return MemoryStore(FallbackGraphStore(McpGraphStore(client), fallback, on_event), cfg.memory_max_hands, day)

@@ -35,3 +35,9 @@ memory_file: data/memory/memory.jsonl
 memory_max_hands: 3
 session_max_turns: 12
 session_max_chars: 16000
+# Post-session store (DESIGN 4.3, ADR-17): 'mcp' = the Memory MCP server over stdio, with the JSONL file at memory_file
+# as the fallback when it fails; 'file' = the JSONL file only. Paths in mcp_args are relative to the project root.
+memory_backend: mcp
+mcp_command: node
+mcp_args: [mcp/node_modules/@modelcontextprotocol/server-memory/dist/index.js]
+mcp_call_timeout_s: 10

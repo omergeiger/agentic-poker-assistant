@@ -1,0 +1,9 @@
+{
+  "name": "poker-assistant-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pins the Memory MCP server used as the post-session store (DESIGN ADR-1). Install with: npm install --prefix mcp",
+  "dependencies": {
+    "@modelcontextprotocol/server-memory": "2.2.2"
+  }
+}
