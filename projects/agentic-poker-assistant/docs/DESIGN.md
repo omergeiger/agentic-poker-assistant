@@ -73,6 +73,7 @@ src/poker_assistant/
   session.py memory.py mcp_client.py cards.py
   tools/ {registry.py tables.py calc.py concepts.py local.py}
   native/equity_core.c
+  table_spec.py table_build.py table_validation.py reference_checks.py native_build.py  (increment 1, ADR-11)
   evalkit/ {harness.py scoring.py mock_llm.py}
 scripts/ generate_tables.py check_references.py build_native.py (+ existing expert scripts)
 data/ source/ tables/ concepts/concepts.yaml bin/ (gitignored) memory/ (gitignored) traces/ (gitignored)
@@ -272,12 +273,12 @@ Generation: `generate_tables.py` calls `build_native.py` (compile `equity_core`)
 
 Validation checks (generator exits non-zero on any failure; FR-10, AC-8):
 1. Row counts as in the table above; `combos none` sums to 1326; `hand_category_probs` combos sum to 2,598,960 (5card) and 133,784,560 (7card).
-2. Probabilities sum to 1 within 1e-9 per context.
+2. Probabilities sum to 1 within 1e-9 per context, computed exactly from the integer `combos` (`Fraction`), and each stored 6-decimal probability agrees with combos/total within 5.1e-7. The stored 6-decimal values themselves cannot sum to 1 within 1e-9 (nine roundings of up to 5e-7), so their sum is checked within 9 x 5.1e-7 (ADR-11).
 3. Symmetry: `equity_a + equity_b = 1` within 1e-6 and `win_a + tie + win_b = 1` for each matchup.
 4. Monotonicity: `outs_to_equity` exact strictly increasing in outs per street; `required_equity` and `bluff_breakeven` increase with bet fraction; `mdf` decreases.
 5. Bounds: all probabilities in [0, 1].
 6. Range nesting UTG subset HJ subset CO subset BTN; SB exempt (documented exception, PRD 4.1.3); frequencies match PRD 4.1.3 (196, 256, 378, 594, 558 combos).
-7. Expert cross-check: every `headsup_matchups` row agrees with `data/source/matchups_expert_reference.csv` within 1e-4 (equity_a and equity_b); `preflop_vs_random` AA, 72o and AKo agree with the expert Monte Carlo values within 0.5 pp.
+7. Expert cross-check: every `headsup_matchups` row agrees with `data/source/matchups_expert_reference.csv` within 1e-4 (equity_a and equity_b); `preflop_vs_random` AA, 72o and AKo agree with the expert Monte Carlo values within 0.5 pp. The three expert values are the constant `EXPERT_MC` in `table_validation.py` (AA 0.852173, 72o 0.346062, AKo 0.653363, from `scripts/verify_equity.c randclass`, seed 7, millions of trials); the constant carries that provenance in a comment and is not derived from the table code (ADR-11).
 8a. `combos`: AA none = 6, total_combos 1326, probability 0.004525; AK none = 16 (AKs 4 + AKo 12); AK held_A = 12 (3 + 9); AKs + AKo = AK for every pair and case; probability = combos/total_combos for every row (within 1e-6); suited + offsuit = combos for non-pairs.
 8. Exactness identities: `draw_probs` flush_draw flop->river = 0.349676 (378/1081) within 1e-6; 7card flush = 4,047,644 combos.
 
@@ -294,7 +295,7 @@ Python 3.11+ (enforced in `pyproject.toml` `requires-python` and a startup check
 | `PyYAML` | Golden set and concepts are YAML; the stdlib has no YAML parser |
 | `pytest` (dev) | Test runner |
 
-Not used: web framework (stdlib `http.server` suffices, ADR-5), pandas/numpy (csv + `fractions` + C helper suffice), dotenv (own 15-line parser so the key is never put in `os.environ`), SQLite (ADR-2, not needed). Non-Python: the system C compiler (`cc`, Xcode command line tools on macOS) for `equity_core` (ADR-3); Node 20+ and the pinned npm package `@modelcontextprotocol/server-memory` for the MCP server (ADR-1; Node v25.8 is present on the dev Mac). Versions are pinned in `requirements.txt` and `mcp/package.json` by the developer at increment 1 and 6 (exact SDK versions verified at that time).
+Not used: web framework (stdlib `http.server` suffices, ADR-5), pandas/numpy (csv + `fractions` + C helper suffice), dotenv (own 15-line parser so the key is never put in `os.environ`), SQLite (ADR-2, not needed). Non-Python: the system C compiler (`cc`, Xcode command line tools on macOS) for `equity_core` (ADR-3); Node 20+ and the pinned npm package `@modelcontextprotocol/server-memory` for the MCP server (ADR-1; Node v25.8 is present on the dev Mac). Versions are pinned exactly (`==`) in `requirements.txt` and `mcp/package.json` in the increment that first imports each package: PyYAML and pytest at increment 1 (done: `PyYAML==6.0.4`, `pytest==9.2.0`), `anthropic` at increment 3, `mcp` and `mcp/package.json` at increment 6 (exact versions verified at that time). `tests/test_requirements.py` allows only the four listed names and requires pins.
 
 ## 7. Configuration
 
@@ -450,6 +451,12 @@ Plan and Dockerfile only; no resource is created (D5). Container: multi-stage Do
 - Options considered: semantic LLM judge for the decline (adds cost and variance); free-wording regex (fragile); one mandated canonical phrase plus a short list of exact accepted variants (chosen).
 - Decision: the system prompt and the `just_guess` addendum mandate the canonical phrase verbatim; scoring accepts only the list in 4.9a, held in one shared constant.
 - Consequences: deterministic scoring and no judge call; any wording outside the list is a behavior-0 failure, so the list was reviewed and fixed by the poker-domain-expert before the first live run.
+
+### ADR-11: Increment 1 conformance rulings (Build review)
+- Status: accepted
+- Context: the developer raised five gaps at increment 1: probability-sum tolerance, extra modules, conventions, requirement pins, the `EXPERT_MC` constant.
+- Decision: (1) sums are verified exactly from integer combos at 1e-9 and the stored 6-decimal values within the rounding bound (check 2 amended). (2) The generator logic lives in importable modules `table_spec`, `table_build`, `table_validation`, `reference_checks`, `native_build` so tests can import it; `scripts/*.py` stay thin command wrappers; layout amended in 4. (3) Conventions: one module per responsibility under `src/poker_assistant/`, scripts are thin argparse wrappers, each module has a matching `tests/test_<module>.py`, schema constants (headers, keys, row counts, probability columns) live only in `table_spec.py` and are shared by generator, validators and reference check, no em dashes or spaces in file names; no separate conventions document. (4) Pin per increment (section 6 amended). (5) `EXPERT_MC` stays a documented constant (check 7 amended); it is an independent expert value, so deriving it from the table code would defeat the check.
+- Consequences: DESIGN and code agree; no code change required for these five gaps.
 
 ## 14. Open Questions
 

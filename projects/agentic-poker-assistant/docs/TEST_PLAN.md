@@ -77,8 +77,8 @@ The 10 reference spot-checks (PRD 4.1.5, implemented by `scripts/check_reference
 |---|---|---|---|---|---|
 | 1 | AA vs random hand | 85.2% (expert MC 85.18%) | 0.5 pp (Monte Carlo) | `preflop_vs_random#AA` | Wikipedia "Texas hold 'em starting hands" and PokerStove/Equilab equity tables |
 | 2 | 72o vs random hand | 34.6% (expert 34.61%) | 0.5 pp | `preflop_vs_random#72o` | same sources |
-| 3 | AKo vs QQ | 43% / 57% (exact 43.24%) | 1.0 pp (published value rounded) | `headsup_matchups#AKo|QQ` (stored in the generator's pair order; check both sides) | widely cited preflop matchup tables (Wikipedia odds tables, equity calculators) |
-| 4 | AA vs KK | 81.9% / 18.1% (exact 81.95%) | 0.1 pp | `headsup_matchups#AA|KK` | Wikipedia "Texas hold 'em" odds tables |
+| 3 | AKo vs QQ | 43% / 57% (exact 43.24%) | 1.0 pp (published value rounded; covers rounding only, exact deviation 0.24 pp) | `headsup_matchups#AKo|QQ` (stored in the generator's pair order; check both sides) | pokerstrategy.com/strategy/1776 (AK vs QQ 43.242 / 56.758, page read); independent exact enumeration 0.432423 / 0.567577 (72 suit pairings) |
+| 4 | AA vs KK | 81.9% / 18.1% (exact 81.95%) | 0.1 pp (covers 0.1-point rounding only, exact deviation 0.046 pp; not loosened) | `headsup_matchups#AA|KK` | independent exact enumeration 0.819461 / 0.180539 (36 suit pairings); pokerskill.com/blog/aa-vs-kk suit-specific range 81.3-82.6 (pairing-weighted win 81.72 vs 81.71); the Wikipedia page named earlier has no such figure |
 | 5 | 7-card category counts: flush 4,047,644; straight 6,180,020; straight flush incl. royal 41,584; full house 3,473,184; quads 224,848; total 133,784,560 | exact | exact integer match | `hand_category_probs#7card|*` | Wikipedia "Poker probability" (7-card table) |
 | 6 | 5-card flush excluding straight flush | 5,108 combos = 0.1965% of 2,598,960 | exact count; 0.0001 pp on the percentage | `hand_category_probs#5card|flush` | Wikipedia "Poker probability" (5-card table) |
 | 7 | Flush draw, 9 outs, flop->river | 34.97% (0.3497) | 4 decimals (exact) | `draw_probs#flush_draw|flop->river` (= 378/1081 = 0.349676) | Sklansky/Malmuth outs tables; textbook "about 35%" |
@@ -311,13 +311,33 @@ Every FR (1-39), NFR (1-13) and AC (1-37) of the PRD appears above; QA re-derive
 
 Any failed gate keeps the current phase. Routing: code -> developer, expected answer or poker content -> poker-domain-expert, design -> architect.
 
-## 14. Evidence log (filled at run time; empty now)
+## 14. Evidence log
 
 | Date | Gate | Command | Summary output | Verdict |
 |---|---|---|---|---|
-| - | - | - | none run yet (Design phase, no code exists) | - |
+| 2026-12-06 | U-1 | `.venv/bin/pytest -q` (key unset) | 113 passed in 46.37s, 0 failed, 0 skipped | PASS |
+| 2026-12-06 | S-1 | `grep -rnE "TODO|FIXME|NotImplementedError|pass  # stub|raise NotImplemented" src/ scripts/` | 0 hits (AST check in tests/test_no_stubs.py passes in the suite) | PASS |
+| 2026-12-06 | G-T1 | `generate_tables.py --out /tmp/gtN` twice, `shasum -a 256 *.csv`, diff | exit 0 both (29 s each); 8 CSV hashes identical between runs and identical to committed `data/tables`; manifests identical apart from `generated_at`; MANIFEST sha256 equals shasum for all 8 tables | PASS |
+| 2026-12-06 | G-T2 | printed check list and `--validate-only` | validation: 10/10 checks passed (row counts 169/26/18/25/40/8/845/3458; open combos 196/256/378/594/558); exit 0 | PASS |
+| 2026-12-06 | G-T3 | hand mutation: AA equity 0.85241 -> 0.95241 in a tmp copy, `check_references.py --tables-dir` | exit 1, 1 FAIL line (developer negative unit tests are in the 113 passed) | PASS |
+| 2026-12-06 | G-T4 | validation check 7 | 26 matchups within 1e-4 of expert (max diff 0.000000); AA, 72o, AKo within 0.5 pp. Not run: independent compile of verify_equity.c (optional) | PASS |
+| 2026-12-06 | G-T5 | tests/test_golden_numbers.py (part of the 113) | passed | PASS |
+| 2026-12-06 | refs | `.venv/bin/python scripts/check_references.py` | references: 21/21 values pass, 10 distinct references pass; QA recomputed 5, 6, 7, 8, 9, 10 from first principles (math.comb, fractions), all agree | PASS |
 
-Reference confirmation log (increment 1): rows `# | URL | retrieved | figure found | matches PRD value` for the 10 checks of section 4; filled by QA.
+Reference confirmation log (increment 1), retrieved 2026-12-06 with WebFetch/WebSearch:
+
+| # | URL | retrieved | figure found | matches PRD value |
+|---|---|---|---|---|
+| 1 | deucescracked.com/blog/texas-holdem-equity-vs-random-opponents-by-hand-data (Wikipedia page named in plan has no figure) | 2026-12-06 | AA 85.3% | within 0.5 pp (table 85.24); corroborated only |
+| 2 | same | 2026-12-06 | 72o 34.5% | within 0.5 pp (table 34.58); corroborated only |
+| 3 | pokerstrategy.com/strategy/1776 (AK and QQ Preflop at the Low Limits (1)); independent enumeration | 2026-12-06 | page: AK 43.242 (win 43.031, split 0.422) / QQ 56.758; enumeration: AKo 0.432423 (win 0.430313, tie 0.004220) / QQ 0.567577 over 72 pairings x 1,712,304 boards. deucescracked suit-specific 42.83 / 57.16 is one deal, not the average | VERIFIED (poker-domain-expert); table 0.432423 equals both; R-3 closed |
+| 4 | independent enumeration; pokerskill.com/blog/aa-vs-kk | 2026-12-06 | enumeration: AA 0.819461 (win 0.817147, tie 0.004627) / KK 0.180539 over 36 pairings x 1,712,304 boards; pokerskill suit-specific aces win 81.1 / 81.7 / 82.4 (6/24/6 of 36 pairings), equity range 81.3-82.6, weighted win 81.72 | VERIFIED by exact enumeration with a bracketing source; no page-read source prints the suit-averaged figure as such; table 0.819461 within 0.001 of 0.819; R-4 closed |
+| 5 | en.wikipedia.org/wiki/Poker_probability | 2026-12-06 | flush 4,047,644; straight 6,180,020; SF incl royal 41,584; FH 3,473,184; quads 224,848; total 133,784,560 | yes, exact |
+| 6 | en.wikipedia.org/wiki/Poker_probability | 2026-12-06 | 5,108 hands, 0.1965% | yes |
+| 7 | en.wikipedia.org/wiki/Texas_hold_%27em | 2026-12-06 | about 35% (rounded) | consistent; exact 378/1081 = 0.349676 by QA |
+| 8 | same | 2026-12-06 | about 32% (rounded) | consistent; exact 0.314524 by QA |
+| 9 | none (combinatorics) | 2026-12-06 | 6/1326 = 0.00452489 | yes |
+| 10 | none (definitions) | 2026-12-06 | 3.0, 0.25, 0.6667 | yes |
 
 ## 15. Design gaps and risks found (for the architect and orchestrator)
 
