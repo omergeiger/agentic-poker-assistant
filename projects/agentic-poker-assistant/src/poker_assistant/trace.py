@@ -1,0 +1,54 @@
+"""JSON-lines trace (DESIGN section 8) with secret redaction. Every record passes through `redact`."""
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+KEY_PATTERN = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
+REDACTED = "[REDACTED]"
+RESULT_SUMMARY_CHARS = 200
+
+
+def redact(value: Any, secret: str | None = None) -> Any:
+    """Replace the exact key value and any `sk-ant-` token in every string of a nested structure."""
+    if isinstance(value, str):
+        if secret:
+            value = value.replace(secret, REDACTED)
+        return KEY_PATTERN.sub(REDACTED, value)
+    if isinstance(value, dict):
+        return {redact(k, secret) if isinstance(k, str) else k: redact(v, secret) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact(v, secret) for v in value]
+    return value
+
+
+def summarize(result: Any) -> str:
+    text = result if isinstance(result, str) else json.dumps(result, default=str, sort_keys=True)
+    return text[:RESULT_SUMMARY_CHARS]
+
+
+class Tracer:
+    """Appends records to `<trace_dir>/YYYY-MM-DD.jsonl` (when a directory is given) and keeps them in `records`."""
+
+    def __init__(self, trace_dir: Path | None = None, secret: str | None = None,
+                 now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)):
+        self.trace_dir = Path(trace_dir) if trace_dir else None
+        self._secret, self._now = secret, now
+        self.records: list[dict] = []
+
+    def record(self, session: str, trace_id: str, rtype: str, step: int = 0, **fields: Any) -> dict:
+        now = self._now()
+        rec = {"ts": now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z", "session": session,
+               "trace_id": trace_id, "step": step, "type": rtype, "tool": None, "args": None, "result": None,
+               "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0, "latency_ms": 0, "verdict": None}
+        rec.update(fields)
+        rec = redact(rec, self._secret)
+        self.records.append(rec)
+        if self.trace_dir is not None:
+            self.trace_dir.mkdir(parents=True, exist_ok=True)
+            with (self.trace_dir / f"{now:%Y-%m-%d}.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, sort_keys=True) + "\n")
+        return rec

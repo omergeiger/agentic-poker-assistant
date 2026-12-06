@@ -65,3 +65,35 @@ def fmt_pp(points: object) -> str:
 def fmt_ratio(x: object) -> str:
     """Pot-odds ratio (pot + bet) : call -> '3.0:1'."""
     return f"{_quantize(to_decimal(x), 1)}:1"
+
+
+def _display_items(display: dict) -> list[str]:
+    """Flatten a tool `display` dict into 'name: value' strings; multi-row displays give one line per row."""
+    rows = display.get("rows")
+    if isinstance(rows, list):
+        return [", ".join(f"{k}: {v}" for k, v in row.items() if v not in (None, "")) for row in rows if isinstance(row, dict)]
+    line = ", ".join(f"{k}: {v}" for k, v in display.items() if v not in (None, "") and not isinstance(v, (dict, list)))
+    return [line] if line else []
+
+
+def render_partial(results: list[dict], limit: str, max_bullets: int = 8) -> str:
+    """Deterministic labeled partial answer from the tool results gathered so far (DESIGN section 3, step 9).
+
+    Names the limit that stopped the loop ("step limit", "time limit", "cost cap", "token limit", "model error").
+    Every figure is copied from a successful tool result, so nothing new is introduced (D2).
+    """
+    bullets = []
+    for res in results:
+        if not res.get("ok"):
+            continue
+        source = res.get("source", "")
+        for line in _display_items(res.get("display") or {}):
+            bullets.append(f"- {line} - source: `{source}`")
+    bullets = bullets[:max_bullets]
+    if not bullets:
+        return (f"**Answer:** I can't answer that reliably: the {limit} was reached before any sourced figure was "
+                f"available.\n\n**Assumptions:** none\n\n**Confidence:** low - no verified figures")
+    return (f"**Answer:** I could not finish this answer because the {limit} was reached. These are the sourced "
+            f"figures gathered so far.\n\n**Numbers:**\n" + "\n".join(bullets) +
+            "\n\n**Assumptions:** partial answer; the figures above are exact tool results, the explanation is incomplete."
+            "\n\n**Confidence:** low - answer cut short by the " + limit)

@@ -1,0 +1,128 @@
+"""LLM abstraction (DESIGN 4.1): the Anthropic implementation and the scripted mock used by tests.
+
+Content blocks are plain dicts (`{"type": "text", "text": ...}`, `{"type": "tool_use", "id", "name", "input"}`, and
+any other block the API returns, kept as is so the history is replayed unchanged).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Callable, Union
+
+import anthropic
+
+
+@dataclass(frozen=True)
+class Usage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
+
+
+@dataclass(frozen=True)
+class LLMResponse:
+    content: list[dict]
+    stop_reason: str
+    usage: Usage = field(default_factory=Usage)
+
+    @property
+    def text(self) -> str:
+        return "".join(b.get("text", "") for b in self.content if b.get("type") == "text")
+
+    @property
+    def tool_uses(self) -> list[dict]:
+        return [b for b in self.content if b.get("type") == "tool_use"]
+
+
+class LLMError(Exception):
+    """An API failure reduced to what the loop needs: a kind, whether retrying can help, a safe message."""
+
+    def __init__(self, kind: str, message: str, retryable: bool):
+        super().__init__(message)
+        self.kind, self.retryable = kind, retryable
+
+
+def make_client(api_key: str) -> anthropic.Anthropic:
+    """The key is passed explicitly and only held by the client object; our own retry policy applies (max_retries=0)."""
+    return anthropic.Anthropic(api_key=api_key, max_retries=0)
+
+
+def _convert_error(e: Exception) -> LLMError:
+    if isinstance(e, anthropic.AuthenticationError):
+        return LLMError("auth", "The Anthropic API rejected the key (bad or missing key).", False)
+    if isinstance(e, anthropic.PermissionDeniedError):
+        return LLMError("auth", "The Anthropic API key lacks permission for this request.", False)
+    if isinstance(e, anthropic.APITimeoutError):
+        return LLMError("timeout", "The model call timed out.", True)
+    if isinstance(e, anthropic.APIConnectionError):
+        return LLMError("connection", "Could not reach the Anthropic API.", True)
+    if isinstance(e, anthropic.RateLimitError):
+        return LLMError("rate_limit", "The Anthropic API rate limit was hit.", True)
+    if isinstance(e, anthropic.APIStatusError):
+        if e.status_code >= 500 or e.status_code == 529:
+            return LLMError("server", f"The Anthropic API returned status {e.status_code}.", True)
+        return LLMError("bad_request", f"The Anthropic API rejected the request (status {e.status_code}).", False)
+    return LLMError("unknown", f"Unexpected model error: {type(e).__name__}", False)
+
+
+class AnthropicLLM:
+    """Wraps `client.messages.create`. The system prompt and the tool list are sent with `cache_control` (ephemeral)."""
+
+    def __init__(self, client: anthropic.Anthropic):
+        self._client = client
+
+    def create(self, model: str, system: str, tools: list[dict], messages: list[dict], max_tokens: int,
+               timeout: float) -> LLMResponse:
+        kwargs: dict[str, Any] = {
+            "model": model, "max_tokens": max_tokens, "messages": messages,
+            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+        }
+        if tools:
+            kwargs["tools"] = [dict(t) for t in tools]
+            kwargs["tools"][-1]["cache_control"] = {"type": "ephemeral"}
+        try:
+            msg = self._client.with_options(timeout=timeout).messages.create(**kwargs)
+        except Exception as e:  # noqa: BLE001 - every SDK failure is converted to an LLMError
+            raise _convert_error(e) from None
+        u = msg.usage
+        usage = Usage(u.input_tokens or 0, u.output_tokens or 0, getattr(u, "cache_read_input_tokens", 0) or 0,
+                      getattr(u, "cache_creation_input_tokens", 0) or 0)
+        return LLMResponse([b.model_dump(exclude_none=True) for b in msg.content], msg.stop_reason or "", usage)
+
+
+class ScriptedLLM:
+    """Replays canned responses in order (tests, mocked eval). An item may be an LLMResponse, an exception to raise,
+    or a callable `(request: dict) -> LLMResponse | Exception`. Every request is recorded in `calls`."""
+
+    def __init__(self, script: list[LLMResponse | Exception | Callable[[dict], Any]]):
+        self._script = list(script)
+        self.calls: list[dict] = []
+
+    def create(self, model: str, system: str, tools: list[dict], messages: list[dict], max_tokens: int,
+               timeout: float) -> LLMResponse:
+        self.calls.append({"model": model, "system": system, "tools": tools,
+                           "messages": [dict(m) for m in messages], "max_tokens": max_tokens, "timeout": timeout})
+        if not self._script:
+            raise LLMError("unknown", "ScriptedLLM script exhausted", False)
+        item = self._script.pop(0)
+        if callable(item) and not isinstance(item, (LLMResponse, Exception)):
+            item = item(self.calls[-1])
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def text_response(text: str, stop_reason: str = "end_turn", usage: Usage | None = None) -> LLMResponse:
+    return LLMResponse([{"type": "text", "text": text}], stop_reason, usage or Usage(100, 50))
+
+
+def tool_response(*calls: tuple[str, dict], text: str = "", usage: Usage | None = None, first_id: int = 1) -> LLMResponse:
+    """A `tool_use` turn: one block per `(name, input)`; ids are `tu_<n>`."""
+    blocks: list[dict] = [{"type": "text", "text": text}] if text else []
+    for i, (name, args) in enumerate(calls, first_id):
+        blocks.append({"type": "tool_use", "id": f"tu_{i}", "name": name, "input": args})
+    return LLMResponse(blocks, "tool_use", usage or Usage(100, 30))
+
+
+# Structural type of an LLM: any object with `create(model, system, tools, messages, max_tokens, timeout) -> LLMResponse`.
+LLM = Union[AnthropicLLM, ScriptedLLM]

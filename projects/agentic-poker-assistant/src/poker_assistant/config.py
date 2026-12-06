@@ -1,0 +1,150 @@
+"""Configuration: `config/default.yaml` plus `PSA_*` environment overrides, validated at load (DESIGN section 7).
+
+No other config source exists. The API key is never part of the config (see secrets.py).
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Mapping
+
+import yaml
+
+from .table_spec import PROJECT_ROOT
+
+DEFAULT_CONFIG_FILE = PROJECT_ROOT / "config" / "default.yaml"
+LLM_MODES = ("live", "mock")
+
+
+class ConfigError(ValueError):
+    """The configuration is missing, malformed or inconsistent."""
+
+
+@dataclass(frozen=True)
+class Price:
+    input_per_mtok: float
+    output_per_mtok: float
+    cache_read_mult: float
+    cache_write_mult: float
+
+
+@dataclass(frozen=True)
+class Config:
+    model: str
+    max_steps: int
+    question_timeout_s: float
+    call_timeout_s: float
+    max_retries: int
+    max_output_tokens: int
+    max_input_tokens_total: int
+    max_output_tokens_total: int
+    cost_cap_usd: float
+    eval_cost_cap_usd: float
+    eval_total_cap_usd: float
+    price: Price
+    tables_dir: Path
+    trace_dir: Path
+    concepts_file: Path
+    native_bin: Path
+    eval_spend_file: Path
+    golden_set_file: Path
+    log_level: str
+    llm_mode: str
+    root: Path = field(default=PROJECT_ROOT)
+
+
+# key -> (env var, caster)
+_ENV = {
+    "model": ("PSA_MODEL", str), "max_steps": ("PSA_MAX_STEPS", int), "question_timeout_s": ("PSA_TIMEOUT_S", float),
+    "call_timeout_s": ("PSA_CALL_TIMEOUT_S", float), "max_retries": ("PSA_MAX_RETRIES", int),
+    "max_output_tokens": ("PSA_MAX_OUT", int), "max_input_tokens_total": ("PSA_MAX_IN_TOTAL", int),
+    "max_output_tokens_total": ("PSA_MAX_OUT_TOTAL", int), "cost_cap_usd": ("PSA_COST_CAP", float),
+    "eval_cost_cap_usd": ("PSA_EVAL_CAP", float), "eval_total_cap_usd": ("PSA_EVAL_TOTAL_CAP", float),
+    "tables_dir": ("PSA_TABLES_DIR", str), "trace_dir": ("PSA_TRACE_DIR", str),
+    "concepts_file": ("PSA_CONCEPTS_FILE", str), "native_bin": ("PSA_NATIVE_BIN", str),
+    "eval_spend_file": ("PSA_EVAL_SPEND_FILE", str), "golden_set_file": ("PSA_GOLDEN_SET", str),
+    "log_level": ("PSA_LOG_LEVEL", str), "llm_mode": ("PSA_LLM", str),
+}
+_PRICE_ENV = {"input_per_mtok": "PSA_PRICE_INPUT_PER_MTOK", "output_per_mtok": "PSA_PRICE_OUTPUT_PER_MTOK",
+              "cache_read_mult": "PSA_PRICE_CACHE_READ_MULT", "cache_write_mult": "PSA_PRICE_CACHE_WRITE_MULT"}
+_POSITIVE = ["max_steps", "question_timeout_s", "call_timeout_s", "max_output_tokens", "max_input_tokens_total",
+             "max_output_tokens_total", "cost_cap_usd", "eval_cost_cap_usd", "eval_total_cap_usd"]
+
+
+def _cast(name: str, caster, raw):
+    try:
+        return caster(raw)
+    except (TypeError, ValueError):
+        raise ConfigError(f"{name}: cannot read {raw!r} as {caster.__name__}") from None
+
+
+def load_config(env: Mapping[str, str] | None = None, path: Path = DEFAULT_CONFIG_FILE, root: Path = PROJECT_ROOT) -> Config:
+    """Read the YAML defaults, apply `PSA_*` overrides from `env` (default: the process environment), validate."""
+    env = os.environ if env is None else env
+    try:
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as e:
+        raise ConfigError(f"cannot read config file {path}: {e}") from None
+    if not isinstance(raw, dict):
+        raise ConfigError(f"config file {path} must hold a mapping")
+    values: dict = {}
+    for key, (var, caster) in _ENV.items():
+        if key not in raw:
+            raise ConfigError(f"config key missing: {key}")
+        values[key] = _cast(key, caster, env[var] if var in env else raw[key])
+    price_raw = raw.get("price")
+    if not isinstance(price_raw, dict) or set(price_raw) != set(_PRICE_ENV):
+        raise ConfigError(f"price must hold exactly {sorted(_PRICE_ENV)}")
+    values["price"] = Price(**{k: _cast(f"price.{k}", float, env.get(var, price_raw[k])) for k, var in _PRICE_ENV.items()})
+    for key in ("tables_dir", "trace_dir", "concepts_file", "native_bin", "eval_spend_file", "golden_set_file"):
+        p = Path(values[key])
+        values[key] = p if p.is_absolute() else Path(root) / p
+    cfg = Config(root=Path(root), **values)
+    validate(cfg)
+    return cfg
+
+
+def validate(cfg: Config) -> None:
+    for name in _POSITIVE:
+        if getattr(cfg, name) <= 0:
+            raise ConfigError(f"{name} must be positive")
+    if cfg.max_retries < 0:
+        raise ConfigError("max_retries must be 0 or more")
+    if not cfg.model.strip():
+        raise ConfigError("model must not be empty")
+    if cfg.llm_mode not in LLM_MODES:
+        raise ConfigError(f"llm_mode must be one of {LLM_MODES}")
+    p = cfg.price
+    if min(p.input_per_mtok, p.output_per_mtok, p.cache_read_mult, p.cache_write_mult) <= 0:
+        raise ConfigError("price entries must be positive")
+    if cfg.eval_cost_cap_usd > cfg.eval_total_cap_usd:
+        raise ConfigError("eval_cost_cap_usd must not exceed eval_total_cap_usd")
+
+
+def count_asks(golden_set_file: Path) -> int:
+    """Asks in one eval run: every golden item plus its replayed prior turns (50 items -> 54 asks today)."""
+    try:
+        items = yaml.safe_load(Path(golden_set_file).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as e:
+        raise ConfigError(f"cannot read golden set {golden_set_file}: {e}") from None
+    if not isinstance(items, list):
+        raise ConfigError("golden set must be a list of items")
+    return sum(1 + len(item.get("turns") or []) for item in items)
+
+
+def check_eval_budget(cfg: Config, asks: int | None = None) -> float:
+    """Worst case of one live run (asks x per-ask cap); raises when it exceeds the enforced abort line."""
+    asks = count_asks(cfg.golden_set_file) if asks is None else asks
+    worst = round(asks * cfg.cost_cap_usd, 6)
+    if worst > cfg.eval_cost_cap_usd:
+        raise ConfigError(f"{asks} asks x ${cfg.cost_cap_usd:.2f} = ${worst:.2f} exceeds the eval cap "
+                          f"${cfg.eval_cost_cap_usd:.2f}")
+    return worst
+
+
+def with_overrides(cfg: Config, **changes) -> Config:
+    """Copy with changed fields (tests, eval harness); re-validated."""
+    new = replace(cfg, **changes)
+    validate(new)
+    return new

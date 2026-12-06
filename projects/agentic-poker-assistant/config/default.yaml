@@ -1,0 +1,28 @@
+# Defaults for poker_assistant (DESIGN section 7). Every key can be overridden by a PSA_* env var (see config.py).
+# This file is the only place a model id appears (D8, AC-2).
+model: claude-sonnet-5-5
+max_steps: 8
+question_timeout_s: 60
+call_timeout_s: 30
+max_retries: 2
+max_output_tokens: 800
+max_input_tokens_total: 30000
+max_output_tokens_total: 3000
+cost_cap_usd: 0.08
+eval_cost_cap_usd: 4.50
+eval_total_cap_usd: 5.00
+# Price table: USD per million tokens for the default model (official pricing, Sonnet 5.5: $2 in, $10 out,
+# cache reads 0.05x input = $0.10, 5-minute cache writes 1.25x input).
+price:
+  input_per_mtok: 2.00
+  output_per_mtok: 10.00
+  cache_read_mult: 0.05
+  cache_write_mult: 1.25
+tables_dir: data/tables
+trace_dir: data/traces
+concepts_file: data/concepts/concepts.yaml
+native_bin: data/bin/equity_core
+eval_spend_file: data/eval_spend.jsonl
+golden_set_file: eval/golden_set.yaml
+log_level: INFO
+llm_mode: live
