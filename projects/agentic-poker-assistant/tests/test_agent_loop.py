@@ -58,6 +58,7 @@ def test_model_comes_from_config_and_tools_limited_to_plan(tools):
     agent.ask(Session("s"), "q", query_type="ranges")
     call = llm.calls[0]
     assert call["model"] == "some-other-model" and call["max_tokens"] == cfg.max_output_tokens
+    assert (call["thinking_mode"], call["effort"]) == (cfg.thinking_mode, cfg.effort) == ("between_tools", "medium")
     names = {t["name"] for t in call["tools"]}
     assert "lookup_opening_range" in names and "pot_odds" not in names and "note_preference" in names
     assert "Never state a number" in call["system"]

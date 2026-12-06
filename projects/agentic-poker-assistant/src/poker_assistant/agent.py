@@ -115,7 +115,7 @@ class Agent:
         timeout = max(0.1, min(self.cfg.call_timeout_s, self.cfg.question_timeout_s - budget.elapsed))
         t0 = self._clock()
         resp = self.llm.create(self.cfg.model, self._system, tool_defs, session.messages,
-                               self.cfg.max_output_tokens, timeout)
+                               self.cfg.max_output_tokens, timeout, self.cfg.thinking_mode, self.cfg.effort)
         return resp, int((self._clock() - t0) * 1000)
 
     def _run_tools(self, session: Session, trace_id: str, budget: QuestionBudget, resp: LLMResponse,

@@ -15,6 +15,9 @@ from .table_spec import PROJECT_ROOT
 
 DEFAULT_CONFIG_FILE = PROJECT_ROOT / "config" / "default.yaml"
 LLM_MODES = ("live", "mock")
+THINKING_MODES = ("between_tools", "adaptive")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+BETWEEN_TOOLS_EFFORTS = ("low", "medium", "high")
 
 
 class ConfigError(ValueError):
@@ -39,6 +42,8 @@ class Config:
     max_output_tokens: int
     max_input_tokens_total: int
     max_output_tokens_total: int
+    thinking_mode: str
+    effort: str
     cost_cap_usd: float
     eval_cost_cap_usd: float
     eval_total_cap_usd: float
@@ -59,7 +64,8 @@ _ENV = {
     "model": ("PSA_MODEL", str), "max_steps": ("PSA_MAX_STEPS", int), "question_timeout_s": ("PSA_TIMEOUT_S", float),
     "call_timeout_s": ("PSA_CALL_TIMEOUT_S", float), "max_retries": ("PSA_MAX_RETRIES", int),
     "max_output_tokens": ("PSA_MAX_OUT", int), "max_input_tokens_total": ("PSA_MAX_IN_TOTAL", int),
-    "max_output_tokens_total": ("PSA_MAX_OUT_TOTAL", int), "cost_cap_usd": ("PSA_COST_CAP", float),
+    "max_output_tokens_total": ("PSA_MAX_OUT_TOTAL", int),
+    "thinking_mode": ("PSA_THINKING", str), "effort": ("PSA_EFFORT", str), "cost_cap_usd": ("PSA_COST_CAP", float),
     "eval_cost_cap_usd": ("PSA_EVAL_CAP", float), "eval_total_cap_usd": ("PSA_EVAL_TOTAL_CAP", float),
     "tables_dir": ("PSA_TABLES_DIR", str), "trace_dir": ("PSA_TRACE_DIR", str),
     "concepts_file": ("PSA_CONCEPTS_FILE", str), "native_bin": ("PSA_NATIVE_BIN", str),
@@ -115,6 +121,12 @@ def validate(cfg: Config) -> None:
         raise ConfigError("model must not be empty")
     if cfg.llm_mode not in LLM_MODES:
         raise ConfigError(f"llm_mode must be one of {LLM_MODES}")
+    if cfg.thinking_mode not in THINKING_MODES:
+        raise ConfigError(f"thinking_mode must be one of {THINKING_MODES}")
+    if cfg.effort not in EFFORTS:
+        raise ConfigError(f"effort must be one of {EFFORTS}")
+    if cfg.thinking_mode == "between_tools" and cfg.effort not in BETWEEN_TOOLS_EFFORTS:
+        raise ConfigError(f"effort must be one of {BETWEEN_TOOLS_EFFORTS} while thinking_mode is between_tools")
     p = cfg.price
     if min(p.input_per_mtok, p.output_per_mtok, p.cache_read_mult, p.cache_write_mult) <= 0:
         raise ConfigError("price entries must be positive")

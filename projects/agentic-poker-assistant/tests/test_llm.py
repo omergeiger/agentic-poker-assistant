@@ -96,6 +96,30 @@ def test_anthropic_wrapper_request_and_response():
     assert r.text == "hello" and r.usage == Usage(10, 5, 3, 0)
 
 
+def test_request_kwargs_carry_thinking_and_effort():
+    msg = types.SimpleNamespace(content=[Block({"type": "text", "text": "x"})], stop_reason="end_turn",
+                                usage=types.SimpleNamespace(input_tokens=1, output_tokens=1))
+    client = FakeClient(msg)
+    AnthropicLLM(client).create("m", "s", [], [{"role": "user", "content": "q"}], 50, 3.0,
+                                thinking_mode="between_tools", effort="medium")
+    kw = client.messages.kwargs
+    assert kw["thinking"] == {"type": "between_tools"} and kw["output_config"] == {"effort": "medium"}
+    AnthropicLLM(client).create(**ARGS)
+    assert "thinking" not in client.messages.kwargs and "output_config" not in client.messages.kwargs
+
+
+def test_sdk_signature_accepts_thinking_and_output_config():
+    import inspect
+    params = inspect.signature(anthropic.Anthropic(api_key="x").messages.create).parameters
+    assert "thinking" in params and "output_config" in params
+
+
+def test_llm_is_a_protocol_satisfied_by_both_implementations():
+    from typing import Protocol
+    from poker_assistant.llm import LLM
+    assert Protocol in LLM.__mro__ or getattr(LLM, "_is_protocol", False)
+
+
 def test_anthropic_wrapper_converts_errors():
     with pytest.raises(LLMError) as e:
         AnthropicLLM(FakeClient(_status(anthropic.RateLimitError, 429))).create("m", "s", [], [], 5, 1.0)

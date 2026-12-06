@@ -25,8 +25,13 @@ def test_no_marker_strings_in_src_and_scripts():
 def test_no_pass_only_function_bodies():
     bad = []
     for f in py_files("src", "scripts"):
-        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        tree = ast.parse(f.read_text(encoding="utf-8"))
+        # typing.Protocol members are signatures by definition; they are the only legitimate empty bodies
+        protocol_members = {id(m) for c in ast.walk(tree) if isinstance(c, ast.ClassDef)
+                            and any(getattr(b, "id", getattr(b, "attr", "")) == "Protocol" for b in c.bases)
+                            for m in c.body}
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and id(node) not in protocol_members:
                 body = [b for b in node.body if not (isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant))]
                 if all(isinstance(b, ast.Pass) for b in body) or body == []:
                     bad.append(f"{f.relative_to(ROOT)}:{node.lineno} {node.name}")

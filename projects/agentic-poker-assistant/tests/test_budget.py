@@ -22,7 +22,9 @@ def test_check_reasons():
     t[0] = CFG.question_timeout_s
     assert b.check(1000) == "time limit"
     t[0] = 0.0
-    assert b.check(60000) == "token limit"
+    roomy = QuestionBudget(with_overrides(CFG, cost_cap_usd=1.0))      # isolate the token rule from the cost projection
+    assert roomy.check(CFG.max_input_tokens_total) is None
+    assert roomy.check(CFG.max_input_tokens_total + 1) == "token limit"
     big = with_overrides(CFG, cost_cap_usd=0.01)
     assert QuestionBudget(big).check(5000) == "cost cap"          # 5000 x $2/M + 800 x $10/M = 0.018 > 0.01
     s = QuestionBudget(with_overrides(CFG, max_steps=2))
@@ -36,6 +38,14 @@ def test_output_token_total_limit():
     b = QuestionBudget(CFG)
     b.record_call(Usage(10, 2500))
     assert b.check(10) == "token limit"
+
+
+def test_cache_tokens_count_toward_input_total():
+    b = QuestionBudget(with_overrides(CFG, cost_cap_usd=1.0))
+    b.record_call(Usage(1000, 10, 20000, 5000))
+    assert b.tokens_in == 26000
+    assert b.check(CFG.max_input_tokens_total - 26000) is None
+    assert b.check(CFG.max_input_tokens_total - 26000 + 1) == "token limit"
 
 
 def test_record_and_over_cap():

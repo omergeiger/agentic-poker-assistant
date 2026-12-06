@@ -6,7 +6,7 @@ any other block the API returns, kept as is so the history is replayed unchanged
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Union
+from typing import Any, Callable, Protocol
 
 import anthropic
 
@@ -72,11 +72,15 @@ class AnthropicLLM:
         self._client = client
 
     def create(self, model: str, system: str, tools: list[dict], messages: list[dict], max_tokens: int,
-               timeout: float) -> LLMResponse:
+               timeout: float, thinking_mode: str | None = None, effort: str | None = None) -> LLMResponse:
         kwargs: dict[str, Any] = {
             "model": model, "max_tokens": max_tokens, "messages": messages,
             "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
         }
+        if thinking_mode is not None:
+            kwargs["thinking"] = {"type": thinking_mode}
+        if effort is not None:
+            kwargs["output_config"] = {"effort": effort}
         if tools:
             kwargs["tools"] = [dict(t) for t in tools]
             kwargs["tools"][-1]["cache_control"] = {"type": "ephemeral"}
@@ -99,9 +103,10 @@ class ScriptedLLM:
         self.calls: list[dict] = []
 
     def create(self, model: str, system: str, tools: list[dict], messages: list[dict], max_tokens: int,
-               timeout: float) -> LLMResponse:
+               timeout: float, thinking_mode: str | None = None, effort: str | None = None) -> LLMResponse:
         self.calls.append({"model": model, "system": system, "tools": tools,
-                           "messages": [dict(m) for m in messages], "max_tokens": max_tokens, "timeout": timeout})
+                           "messages": [dict(m) for m in messages], "max_tokens": max_tokens, "timeout": timeout,
+                           "thinking_mode": thinking_mode, "effort": effort})
         if not self._script:
             raise LLMError("unknown", "ScriptedLLM script exhausted", False)
         item = self._script.pop(0)
@@ -124,5 +129,8 @@ def tool_response(*calls: tuple[str, dict], text: str = "", usage: Usage | None 
     return LLMResponse(blocks, "tool_use", usage or Usage(100, 30))
 
 
-# Structural type of an LLM: any object with `create(model, system, tools, messages, max_tokens, timeout) -> LLMResponse`.
-LLM = Union[AnthropicLLM, ScriptedLLM]
+class LLM(Protocol):
+    """Structural type of an LLM (DESIGN 4.1, ADR-13): `AnthropicLLM`, `ScriptedLLM` and any test double."""
+
+    def create(self, model: str, system: str, tools: list[dict], messages: list[dict], max_tokens: int,
+               timeout: float, thinking_mode: str | None = None, effort: str | None = None) -> LLMResponse: ...

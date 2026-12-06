@@ -15,6 +15,8 @@ def test_defaults_from_yaml():
     assert cfg.cost_cap_usd == 0.08 and cfg.eval_cost_cap_usd == 4.5 and cfg.eval_total_cap_usd == 5.0
     assert cfg.tables_dir == ROOT / "data" / "tables"
     assert cfg.llm_mode == "live"
+    assert cfg.max_input_tokens_total == 60000 and cfg.max_output_tokens == 800
+    assert (cfg.thinking_mode, cfg.effort) == ("between_tools", "medium")
 
 
 def test_env_overrides_model_and_numbers_and_price():
@@ -33,10 +35,17 @@ def test_no_model_literal_in_src():
 
 @pytest.mark.parametrize("env", [{"PSA_MAX_STEPS": "0"}, {"PSA_COST_CAP": "-1"}, {"PSA_MAX_STEPS": "abc"},
                                  {"PSA_LLM": "maybe"}, {"PSA_MAX_RETRIES": "-1"}, {"PSA_MODEL": " "},
-                                 {"PSA_EVAL_CAP": "6"}, {"PSA_PRICE_OUTPUT_PER_MTOK": "0"}])
+                                 {"PSA_EVAL_CAP": "6"}, {"PSA_THINKING": "disabled"}, {"PSA_EFFORT": "extreme"},
+                                 {"PSA_EFFORT": "max"}, {"PSA_PRICE_OUTPUT_PER_MTOK": "0"}])
 def test_invalid_values_rejected(env):
     with pytest.raises(ConfigError):
         load_config(env=env)
+
+
+def test_thinking_and_effort_overrides():
+    cfg = load_config(env={"PSA_THINKING": "adaptive", "PSA_EFFORT": "max"})
+    assert (cfg.thinking_mode, cfg.effort) == ("adaptive", "max")
+    assert load_config(env={"PSA_EFFORT": "low"}).effort == "low"
 
 
 def test_missing_key_and_bad_file(tmp_path):
