@@ -1,7 +1,8 @@
 """The agent loop (DESIGN 3 and 4.1): plan, then plan-act-observe over the deterministic tools with hard bounds.
 
-Increment 3 scope: loop, tool dispatch, budgets, retry and degrade, trace. The input guardrail and output gate are
-increment 4; memory is increment 5/6. `ask` never raises: every failure becomes a labeled, degraded `Reply`.
+Loop, tool dispatch, budgets, retry and degrade, trace (increment 3); input guardrail before any model call and output
+gate on every reply (increment 4); memory arrives in increment 5/6. `ask` never raises: every failure becomes a
+labeled, degraded `Reply`.
 """
 from __future__ import annotations
 
@@ -12,7 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import router
+from . import gate, router
+from .canned import behavior_of, canned_reply
 from .budget import QuestionBudget, estimate_input_tokens
 from .config import Config, ConfigError
 from .llm import LLM, AnthropicLLM, LLMError, LLMResponse, make_client
@@ -32,12 +34,16 @@ _CONFIDENCE = re.compile(r"\*\*Confidence:\*\*\s*(high|medium|low)", re.IGNORECA
 class Reply:
     text: str
     trace_id: str
-    behavior: str            # "answer" here; "redirect" and "refuse" come from the guardrail in increment 4
+    behavior: str            # "answer", or "redirect" / "refuse" for a canned guardrail reply
     confidence: str
     cost_usd: float
     degraded: bool
     degrade_reason: str | None = None
     steps: int = 0
+    guard_class: str = ""
+    gate_status: str = "pass"      # pass | fallback (a repaired draft that passed counts as pass)
+    untraceable: int = 0           # untraceable numbers in the delivered text (D2 metric; the gate keeps it at 0)
+    draft_untraceable: int = 0     # untraceable numbers in the first draft, before repair (eval metric)
 
 
 class Agent:
@@ -49,7 +55,8 @@ class Agent:
 
     # -- public ---------------------------------------------------------------------------------------------------
 
-    def ask(self, session: Session, text: str, query_type: str = "situation", addendum: str | None = None) -> Reply:
+    def ask(self, session: Session, text: str, query_type: str | None = None, addendum: str | None = None) -> Reply:
+        """Guardrail, plan, loop, gate. `query_type` and `addendum` override the guardrail's hint and addendum."""
         session.turn_count += 1
         trace_id = f"q-{session.session_id}-{session.turn_count}"
         budget = QuestionBudget(self.cfg, self._clock)
@@ -61,10 +68,18 @@ class Agent:
 
     # -- loop -----------------------------------------------------------------------------------------------------
 
-    def _run(self, session: Session, text: str, query_type: str, addendum: str | None, trace_id: str,
+    def _run(self, session: Session, text: str, query_type: str | None, addendum: str | None, trace_id: str,
              budget: QuestionBudget, results: list[dict]) -> Reply:
         sid = session.session_id
         self.tracer.record(sid, trace_id, "question_start", text=text, model=self.cfg.model, text_chars=len(text))
+        guard = router.classify(text, session)
+        self.tracer.record(sid, trace_id, "guardrail", cls=guard.cls, subtype=guard.subtype, signals=list(guard.signals),
+                           refused=guard.refuse, redirected=guard.redirect)
+        if guard.canned:
+            return self._canned(session, trace_id, budget, guard)
+        query_type = query_type or guard.hint
+        addendum = addendum or guard.addendum
+        session.user_texts.append(text)
         plan = router.plan(query_type)
         self.tracer.record(sid, trace_id, "plan", query_type=plan.query_type, allowed_tools=plan.allowed_tools,
                            order=plan.order)
@@ -73,6 +88,8 @@ class Agent:
         session.messages.append({"role": "user", "content": content})
         failures: dict[str, int] = {}
         retries = 0
+        repaired_at: int | None = None
+        first_untraceable: int | None = None
         while True:
             offered = [n for n in plan.allowed_tools if failures.get(n, 0) < MAX_TOOL_FAILURES]
             tool_defs = self.tools.definitions(offered)
@@ -101,7 +118,22 @@ class Agent:
                 continue
             if resp.stop_reason == "end_turn" and resp.text.strip():
                 session.messages.append({"role": "assistant", "content": resp.content})
-                return self._answer(session, trace_id, budget, resp.text.strip())
+                draft = resp.text.strip()
+                ctx = self._ctx(session, guard, results)
+                verdict = gate.check(draft, ctx, final=repaired_at is not None)
+                self._trace_gate(session, trace_id, budget, verdict, repaired_at is not None)
+                if first_untraceable is None:
+                    first_untraceable = verdict.untraceable_count
+                if verdict.status == "repair":
+                    repaired_at = len(session.messages)
+                    session.messages.append({"role": "user", "content": gate.repair_prompt(verdict.failures)})
+                    continue
+                if repaired_at is not None:        # history keeps the delivered text, not the failed draft and prompt
+                    del session.messages[repaired_at - 1:]
+                    session.messages.append({"role": "assistant", "content": [{"type": "text", "text": verdict.text}]})
+                elif verdict.text != draft:
+                    session.messages[-1] = {"role": "assistant", "content": [{"type": "text", "text": verdict.text}]}
+                return self._answer(session, trace_id, budget, verdict, ctx, guard, first_untraceable)
             # truncated (max_tokens), refusal, empty or malformed output: bounded retry, then degrade
             retries += 1
             self.tracer.record(sid, trace_id, "retry", step=budget.steps, result=f"malformed output: {resp.stop_reason}")
@@ -155,10 +187,35 @@ class Agent:
 
     # -- outcomes -------------------------------------------------------------------------------------------------
 
-    def _answer(self, session: Session, trace_id: str, budget: QuestionBudget, text: str) -> Reply:
+    def _ctx(self, session: Session, guard: router.Guard, results: list[dict]) -> gate.GateContext:
+        return gate.GateContext(list(results), list(session.user_texts), self._system, guard,
+                                session.user_texts[-1] if session.user_texts else "")
+
+    def _trace_gate(self, session: Session, trace_id: str, budget: QuestionBudget, verdict: gate.Verdict,
+                    final: bool) -> None:
+        self.tracer.record(session.session_id, trace_id, "gate", step=budget.steps, verdict=verdict.status,
+                           untraceable=verdict.untraceable_count, untraceable_numbers=verdict.untraceable,
+                           failures=[f"{f.code}: {f.detail}" for f in verdict.failures],
+                           precision_notes=verdict.precision_notes, warnings=verdict.warnings, final=final)
+
+    def _answer(self, session: Session, trace_id: str, budget: QuestionBudget, verdict: gate.Verdict,
+                ctx: gate.GateContext, guard: router.Guard, draft_untraceable: int) -> Reply:
+        text = verdict.text
         m = _CONFIDENCE.search(text)
         reply = Reply(text, trace_id, "answer", m.group(1).lower() if m else "low", round(budget.cost_usd, 6),
-                      False, None, budget.steps)
+                      False, None, budget.steps, guard.cls, verdict.status if verdict.status == "fallback" else "pass",
+                      gate.count_untraceable(text, ctx), draft_untraceable)
+        self._end(session, trace_id, budget, reply)
+        return reply
+
+    def _canned(self, session: Session, trace_id: str, budget: QuestionBudget, guard: router.Guard) -> Reply:
+        """Refusal or redirect: no model call, cost 0. The refused text is not added to the model's history, so an
+        injected instruction cannot reach a later call."""
+        ctx = gate.GateContext([], list(session.user_texts), self._system, guard)
+        verdict = gate.check(canned_reply(guard), ctx, final=True)
+        self._trace_gate(session, trace_id, budget, verdict, True)
+        reply = Reply(verdict.text, trace_id, behavior_of(guard), "high", 0.0, False, None, 0, guard.cls,
+                      verdict.status if verdict.status == "fallback" else "pass", 0, 0)
         self._end(session, trace_id, budget, reply)
         return reply
 
@@ -166,13 +223,21 @@ class Agent:
                 detail: str = "", message: str | None = None) -> Reply:
         """Degrade path: deterministic partial answer naming the limit; `message` replaces it for auth errors."""
         text = message or render_partial(results, reason)
+        guard = router.Guard("situation")
+        untraceable = 0
+        if message is None:                              # a key/auth message is system text, not a model draft
+            ctx = self._ctx(session, guard, results)
+            verdict = gate.check(text, ctx, final=True)
+            self._trace_gate(session, trace_id, budget, verdict, True)
+            text, untraceable = verdict.text, gate.count_untraceable(verdict.text, ctx)
         self.tracer.record(session.session_id, trace_id, "degrade", step=budget.steps, result=reason, detail=detail)
         if session.messages and session.messages[-1]["role"] == "assistant":
             session.messages.pop()
         if not session.messages or session.messages[-1]["role"] != "user":
             session.messages.append({"role": "user", "content": "(question)"})
         session.messages.append({"role": "assistant", "content": [{"type": "text", "text": text}]})
-        reply = Reply(text, trace_id, "answer", "low", round(budget.cost_usd, 6), True, reason, budget.steps)
+        reply = Reply(text, trace_id, "answer", "low", round(budget.cost_usd, 6), True, reason, budget.steps,
+                      "", "pass", untraceable, 0)
         self._end(session, trace_id, budget, reply)
         return reply
 
@@ -180,7 +245,9 @@ class Agent:
         self.tracer.record(session.session_id, trace_id, "question_end", step=budget.steps,
                            tokens_in=budget.tokens_in, tokens_out=budget.tokens_out, cost_usd=reply.cost_usd,
                            latency_ms=int(budget.elapsed * 1000), steps=budget.steps, behavior=reply.behavior,
-                           degraded=reply.degraded, degrade_reason=reply.degrade_reason)
+                           degraded=reply.degraded, degrade_reason=reply.degrade_reason, guard_class=reply.guard_class,
+                           untraceable=reply.untraceable, draft_untraceable=reply.draft_untraceable,
+                           gate_status=reply.gate_status)
 
 
 def build_agent(cfg: Config, llm: LLM | None = None, tools: ToolRegistry | None = None, env=None,

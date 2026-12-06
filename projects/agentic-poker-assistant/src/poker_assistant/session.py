@@ -12,3 +12,4 @@ class Session:
     hand_state: dict[str, str] = field(default_factory=dict)
     preferences: dict[str, str] = field(default_factory=dict)
     turn_count: int = 0
+    user_texts: list[str] = field(default_factory=list)   # the user's own messages: numbers in them are user-supplied (D2)
