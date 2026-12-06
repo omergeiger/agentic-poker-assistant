@@ -30,3 +30,8 @@ eval_spend_file: data/eval_spend.jsonl
 golden_set_file: eval/golden_set.yaml
 log_level: INFO
 llm_mode: live
+# Memory (DESIGN 4.4, 4.5): session bound and the post-session store.
+memory_file: data/memory/memory.jsonl
+memory_max_hands: 3
+session_max_turns: 12
+session_max_chars: 16000

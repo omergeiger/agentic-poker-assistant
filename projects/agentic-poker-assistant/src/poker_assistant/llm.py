@@ -10,6 +10,8 @@ from typing import Any, Callable, Protocol
 
 import anthropic
 
+from .prompts import MEMORY_MARKER
+
 
 @dataclass(frozen=True)
 class Usage:
@@ -65,6 +67,16 @@ def _convert_error(e: Exception) -> LLMError:
     return LLMError("unknown", f"Unexpected model error: {type(e).__name__}", False)
 
 
+def _system_blocks(system: str) -> list[dict]:
+    """The frozen prompt carries the cache breakpoint; the per-session memory block (after MEMORY_MARKER) follows it
+    uncached, so a changing preference or hand state never invalidates the cached prefix."""
+    frozen, marker, context = system.partition(MEMORY_MARKER)
+    blocks = [{"type": "text", "text": frozen, "cache_control": {"type": "ephemeral"}}]
+    if marker and context.strip():
+        blocks.append({"type": "text", "text": context})
+    return blocks
+
+
 class AnthropicLLM:
     """Wraps `client.messages.create`. The system prompt and the tool list are sent with `cache_control` (ephemeral)."""
 
@@ -75,7 +87,7 @@ class AnthropicLLM:
                timeout: float, thinking_mode: str | None = None, effort: str | None = None) -> LLMResponse:
         kwargs: dict[str, Any] = {
             "model": model, "max_tokens": max_tokens, "messages": messages,
-            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            "system": _system_blocks(system),
         }
         if thinking_mode is not None:
             kwargs["thinking"] = {"type": thinking_mode}

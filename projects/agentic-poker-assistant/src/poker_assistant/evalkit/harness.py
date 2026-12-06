@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import shutil
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from datetime import date as _date
 from pathlib import Path
@@ -22,6 +24,7 @@ import yaml
 from ..agent import Agent, build_agent
 from ..budget import BudgetExhausted, append_spend, eval_abort_line, spent_total
 from ..config import Config, ConfigError, check_eval_budget, load_config
+from ..memory import MemoryStore, file_memory
 from ..llm import LLMError, LLMResponse, ScriptedLLM, Usage, text_response, tool_response
 from ..secrets import DEFAULT_SECRETS_FILE, NoApiKeyError
 from ..session import Session
@@ -208,6 +211,13 @@ class _AuthWatch:
             raise
 
 
+def item_memory(cfg: Config) -> tuple[MemoryStore, Path]:
+    """A fresh, empty memory store in its own temp folder: eval items never share or pollute memory (FR-36, 4.9), and
+    the user's real `memory_file` is never opened. The caller removes the returned folder."""
+    folder = Path(tempfile.mkdtemp(prefix="psa-eval-memory-"))
+    return file_memory(folder / "memory.jsonl", cfg.memory_max_hands), folder
+
+
 def _trace_facts(agent: Agent, trace_id: str) -> tuple[str | None, int, int, int]:
     """(guard subtype, tokens in, tokens out, latency ms) of one ask from its trace records."""
     subtype, tin, tout, ms = None, 0, 0, 0
@@ -263,16 +273,20 @@ def run_eval(cfg: Config, mode: str, *, golden_path: Path | None = None, scripts
     not_run: list[str] = []
     run_cost, aborted = 0.0, None
     spent_before = pf.spent_usd
+    mem_dirs: list[Path] = []
     try:
         for n, item in enumerate(selected):
             if aborted:
                 not_run.append(item["id"])
                 continue
+            memory, mem_dir = item_memory(cfg)
+            mem_dirs.append(mem_dir)
             if live:
                 agent = live_agent
+                agent.memory = memory
             else:
                 watch = _AuthWatch(ScriptedLLM(script_responses(_item_asks(scripts, item["id"]))))
-                agent = Agent(cfg, watch, registry, Tracer(), sleep=lambda s: None)
+                agent = Agent(cfg, watch, registry, Tracer(), sleep=lambda s: None, memory=memory)
             session = Session(f"eval-{item['id']}")
             texts = list(item.get("turns") or []) + [item["question"]]
             reply, untraceable, tin, tout, cost, lat, subtype = None, 0, 0, 0, 0.0, [], None
@@ -302,11 +316,17 @@ def run_eval(cfg: Config, mode: str, *, golden_path: Path | None = None, scripts
                 obs = scoring.Observation(reply.text, reply.behavior, reply.degraded, reply.degrade_reason, subtype,
                                           untraceable, len(texts), tin, tout, cost, tuple(lat))
                 scores.append(scoring.score_item(item, obs))
+            agent.end_session(session)                 # post-session flush into the item's temp store, then drop it
+            shutil.rmtree(mem_dir, ignore_errors=True)
             log(f"[{n + 1}/{len(selected)}] {item['id']}: " + (f"score {scores[-1].score}" if scores and
                                                               scores[-1].id == item["id"] else "not scored"))
             if aborted:
                 log(f"ABORT: {aborted}")
     finally:
+        for d in mem_dirs:
+            shutil.rmtree(d, ignore_errors=True)
+        if live_agent is not None:
+            live_agent.memory = None
         if live:                                   # a crash or Ctrl-C still books what was spent (A5, D10)
             append_spend(ledger, rid, when, len(ask_log), round(run_cost, 6))
     total_cost = round(spent_before + run_cost, 6)

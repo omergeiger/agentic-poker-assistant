@@ -1,7 +1,8 @@
 """The agent loop (DESIGN 3 and 4.1): plan, then plan-act-observe over the deterministic tools with hard bounds.
 
 Loop, tool dispatch, budgets, retry and degrade, trace (increment 3); input guardrail before any model call and output
-gate on every reply (increment 4); memory arrives in increment 5/6. `ask` never raises: every failure becomes a
+gate on every reply (increment 4); in-session memory (rolling summary, hand state, preferences in a
+context block) and post-session memory through an optional `MemoryStore` (increment 5). `ask` never raises: every failure becomes a
 labeled, degraded `Reply`.
 """
 from __future__ import annotations
@@ -14,12 +15,15 @@ from pathlib import Path
 from typing import Callable
 
 from . import gate, router
+from . import session as session_mod
 from .canned import behavior_of, canned_reply
 from .budget import QuestionBudget, estimate_input_tokens
 from .config import Config, ConfigError
 from .llm import LLM, AnthropicLLM, LLMError, LLMResponse, make_client
 from .prompts import build_system_prompt
 from .render import render_partial
+from .memory import MemoryStoreError, MemoryStore, MemoryUnavailable, WipeResult
+from .prompts import MEMORY_MARKER
 from .secrets import DEFAULT_SECRETS_FILE, require_api_key
 from .session import Session
 from .tools import ToolRegistry
@@ -48,8 +52,10 @@ class Reply:
 
 class Agent:
     def __init__(self, cfg: Config, llm: LLM, tools: ToolRegistry, tracer: Tracer,
-                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep):
+                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+                 memory: MemoryStore | None = None):
         self.cfg, self.llm, self.tools, self.tracer = cfg, llm, tools, tracer
+        self.memory = memory
         self._clock, self._sleep = clock, sleep
         self._system = build_system_prompt()
 
@@ -61,10 +67,97 @@ class Agent:
         trace_id = f"q-{session.session_id}-{session.turn_count}"
         budget = QuestionBudget(self.cfg, self._clock)
         results: list[dict] = []
+        session.ended = False
+        self._memory_load(session, trace_id)
         try:
-            return self._run(session, text, query_type, addendum, trace_id, budget, results)
+            reply = self._run(session, text, query_type, addendum, trace_id, budget, results)
         except Exception as e:  # noqa: BLE001 - FR-35: no exception escapes ask
-            return self._finish(session, trace_id, budget, results, "internal error", detail=type(e).__name__)
+            reply = self._finish(session, trace_id, budget, results, "internal error", detail=type(e).__name__)
+        self._after_turn(session, trace_id)
+        return reply
+
+    # -- memory (DESIGN 4.4, 4.5) ---------------------------------------------------------------------------------
+
+    def _system_for(self, session: Session) -> str:
+        """The frozen prompt plus, when there is anything to say, the session context block (4.4)."""
+        block = session_mod.memory_block(session)
+        return self._system + MEMORY_MARKER + block if block else self._system
+
+    def _memory_op(self, session: Session, trace_id: str, op: str, fn: Callable[[MemoryStore], object], **fields):
+        """Run one store operation. A failure marks the session degraded (session-only memory from then on), is traced
+        once, and never raises. Returns the result, or None when skipped or failed."""
+        if self.memory is None or session.memory_degraded:
+            return None
+        try:
+            out = fn(self.memory)
+        except MemoryUnavailable as e:
+            session.memory_degraded = True
+            self.tracer.record(session.session_id, trace_id, "memory", op=op, ok=False, error=str(e), **fields)
+            return None
+        except MemoryStoreError as e:
+            self.tracer.record(session.session_id, trace_id, "memory", op=op, ok=False, error=str(e), **fields)
+            return None
+        self.tracer.record(session.session_id, trace_id, "memory", op=op, ok=True, **fields)
+        return out if out is not None else True
+
+    def _memory_load(self, session: Session, trace_id: str) -> None:
+        """Once per session: persisted preferences fill in whatever the session has not set itself."""
+        if self.memory is None or session.memory_loaded:
+            return
+        session.memory_loaded = True
+        prefs = self._memory_op(session, trace_id, "load", lambda m: m.load_preferences())
+        if isinstance(prefs, dict):
+            for k, v in prefs.items():
+                session.preferences.setdefault(k, v)
+
+    def _after_turn(self, session: Session, trace_id: str) -> None:
+        """Turn end: bound the history, write changed preferences through to the store. Never raises."""
+        try:
+            folded = session_mod.bound(session, self.cfg.session_max_turns, self.cfg.session_max_chars)
+            if folded:
+                self.tracer.record(session.session_id, trace_id, "memory", op="fold", ok=True, folded=folded)
+            self._write_preferences(session, trace_id)
+        except Exception as e:  # noqa: BLE001 - memory trouble must not break an answer
+            self.tracer.record(session.session_id, trace_id, "memory", op="after_turn", ok=False, error=type(e).__name__)
+
+    def _write_preferences(self, session: Session, trace_id: str) -> None:
+        """Write changed preferences through to the store. A failed write degrades the session (nothing is retried)."""
+        for key in sorted(session.dirty_prefs):
+            value = session.preferences.get(key, "")
+            self._memory_op(session, trace_id, "save_preference", lambda m: m.save_preference(key, value) or True, key=key)
+        session.dirty_prefs.clear()
+
+    def end_session(self, session: Session) -> None:
+        """Post-session memory: flush preferences, the topics studied and the last hand (once; no model call)."""
+        if self.memory is None or session.ended:
+            return
+        trace_id = f"s-{session.session_id}-end"
+        self._write_preferences(session, trace_id)
+        if session.topics:
+            self._memory_op(session, trace_id, "log_topics", lambda m: m.log_topics(sorted(session.topics)) or True,
+                            topics=len(session.topics))
+        if session.hand_state or self.cfg.memory_max_hands == 0:
+            self._memory_op(session, trace_id, "log_hand", lambda m: m.log_hand(dict(session.hand_state)) or True)
+        session.ended = True
+
+    def view_memory(self) -> dict:
+        """`{preferences, study_log, recent_hands}`; raises `MemoryUnavailable` when there is no store or it fails."""
+        if self.memory is None:
+            raise MemoryUnavailable("persistent memory is not configured")
+        return self.memory.view()
+
+    def wipe_memory(self, session: Session) -> WipeResult:
+        """Wipe the store (verified empty) and clear everything this session would otherwise write back at its end:
+        preferences, topics, pending writes and the hand state (so `end_session` cannot re-create a hand)."""
+        if self.memory is None:
+            raise MemoryUnavailable("persistent memory is not configured")
+        result = self.memory.wipe()
+        if result.verified_empty:
+            session.preferences.clear()
+            session.topics.clear()
+            session.dirty_prefs.clear()
+            session.hand_state.clear()
+        return result
 
     # -- loop -----------------------------------------------------------------------------------------------------
 
@@ -93,12 +186,13 @@ class Agent:
         while True:
             offered = [n for n in plan.allowed_tools if failures.get(n, 0) < MAX_TOOL_FAILURES]
             tool_defs = self.tools.definitions(offered)
-            reason = budget.check(estimate_input_tokens(self._system, tool_defs, session.messages))
+            system = self._system_for(session)
+            reason = budget.check(estimate_input_tokens(system, tool_defs, session.messages))
             if reason:
                 return self._finish(session, trace_id, budget, results, reason,
                                     draft_untraceable=first_untraceable or 0)
             try:
-                resp, latency_ms = self._call(session, trace_id, budget, tool_defs, retries)
+                resp, latency_ms = self._call(session, system, budget, tool_defs, retries)
             except LLMError as e:
                 if e.retryable and retries < self.cfg.max_retries:
                     self._sleep(BACKOFF_S[min(retries, len(BACKOFF_S) - 1)])
@@ -145,11 +239,11 @@ class Agent:
                                     detail=f"unusable output ({resp.stop_reason})",
                                     draft_untraceable=first_untraceable or 0)
 
-    def _call(self, session: Session, trace_id: str, budget: QuestionBudget, tool_defs: list[dict],
+    def _call(self, session: Session, system: str, budget: QuestionBudget, tool_defs: list[dict],
               retries: int) -> tuple[LLMResponse, int]:
         timeout = max(0.1, min(self.cfg.call_timeout_s, self.cfg.question_timeout_s - budget.elapsed))
         t0 = self._clock()
-        resp = self.llm.create(self.cfg.model, self._system, tool_defs, session.messages,
+        resp = self.llm.create(self.cfg.model, system, tool_defs, session.messages,
                                self.cfg.max_output_tokens, timeout, self.cfg.thinking_mode, self.cfg.effort)
         return resp, int((self._clock() - t0) * 1000)
 
@@ -172,6 +266,7 @@ class Agent:
                     failures[name] = failures.get(name, 0) + 1
                 else:
                     self._apply_helper(session, name, result)
+                    self._note_topic(session, result)
             if result.get("ok"):
                 results.append(result)
             self.tracer.record(session.session_id, trace_id, "tool_call", step=budget.steps, tool=name, args=args,
@@ -184,9 +279,20 @@ class Agent:
     @staticmethod
     def _apply_helper(session: Session, name: str, result: dict) -> None:
         if name == "note_preference":
-            session.preferences[result["result"]["key"]] = result["result"]["value"]
+            key, value = result["result"]["key"], result["result"]["value"]
+            if session.preferences.get(key) != value:
+                session.dirty_prefs.add(key)
+            session.preferences[key] = value
         elif name == "update_hand_state":
             session.hand_state.update(result["result"]["hand_state"])
+
+    @staticmethod
+    def _note_topic(session: Session, result: dict) -> None:
+        """Topics studied come from what the tools were asked, not from the model's text: `table:<name>`,
+        `tool:<name>` or `concept:<id>` (the row key and the arguments are left out)."""
+        source = str(result.get("source", ""))
+        if source and result.get("tool") not in ("note_preference", "update_hand_state"):
+            session.topics.add(source.split("#")[0].split("(")[0])
 
     # -- outcomes -------------------------------------------------------------------------------------------------
 

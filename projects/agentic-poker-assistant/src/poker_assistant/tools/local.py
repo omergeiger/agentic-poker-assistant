@@ -13,6 +13,11 @@ MAX_FIELD_CHARS = 200
 _SECRET = re.compile(r"sk-|api[_ -]?key|secret|password|passwd|token|bearer|[A-Za-z0-9+/_-]{24,}", re.IGNORECASE)
 
 
+def looks_secret(text: str) -> bool:
+    """True for text that must never be stored: key-like strings, secret words, long opaque tokens."""
+    return bool(_SECRET.search(text))
+
+
 def note_preference(key: str, value: str) -> dict:
     if key not in PREFERENCE_KEYS:
         raise ToolInvalidInput(f"key {key!r} is not valid; use one of {PREFERENCE_KEYS}")
@@ -21,7 +26,7 @@ def note_preference(key: str, value: str) -> dict:
     v = " ".join(value.split())
     if len(v) > MAX_VALUE_CHARS:
         raise ToolInvalidInput(f"value is longer than {MAX_VALUE_CHARS} characters")
-    if _SECRET.search(v):
+    if looks_secret(v):
         raise ToolInvalidInput("value looks like a secret and is not stored")
     return ok("note_preference", {"key": key, "value": v}, tool_source("note_preference", key=key),
               {"key": key, "value": v}, result={"key": key, "value": v, "recorded": True})

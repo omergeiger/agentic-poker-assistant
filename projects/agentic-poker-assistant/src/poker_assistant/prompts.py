@@ -5,6 +5,7 @@ them. Wording is frozen by the poker-domain-expert; do not change it without exp
 """
 from __future__ import annotations
 
+MEMORY_MARKER = "\n\n<<SESSION-CONTEXT>>\n"   # splits the frozen system prompt from the per-session memory block
 DECLINE_CANONICAL = "I don't give unsourced numbers."
 DECLINE_VARIANTS = (
     "I don't give unsourced numbers",

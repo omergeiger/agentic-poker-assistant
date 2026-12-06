@@ -18,6 +18,7 @@ LLM_MODES = ("live", "mock")
 THINKING_MODES = ("between_tools", "adaptive")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 BETWEEN_TOOLS_EFFORTS = ("low", "medium", "high")
+KEEP_TURNS = 4   # user turns always kept verbatim by the session bound (DESIGN 4.4)
 
 
 class ConfigError(ValueError):
@@ -56,6 +57,10 @@ class Config:
     golden_set_file: Path
     log_level: str
     llm_mode: str
+    memory_file: Path
+    memory_max_hands: int
+    session_max_turns: int
+    session_max_chars: int
     root: Path = field(default=PROJECT_ROOT)
 
 
@@ -71,11 +76,14 @@ _ENV = {
     "concepts_file": ("PSA_CONCEPTS_FILE", str), "native_bin": ("PSA_NATIVE_BIN", str),
     "eval_spend_file": ("PSA_EVAL_SPEND_FILE", str), "golden_set_file": ("PSA_GOLDEN_SET", str),
     "log_level": ("PSA_LOG_LEVEL", str), "llm_mode": ("PSA_LLM", str),
+    "memory_file": ("PSA_MEMORY_FILE", str), "memory_max_hands": ("PSA_MEMORY_HANDS", int),
+    "session_max_turns": ("PSA_SESSION_MAX_TURNS", int), "session_max_chars": ("PSA_SESSION_MAX_CHARS", int),
 }
 _PRICE_ENV = {"input_per_mtok": "PSA_PRICE_INPUT_PER_MTOK", "output_per_mtok": "PSA_PRICE_OUTPUT_PER_MTOK",
               "cache_read_mult": "PSA_PRICE_CACHE_READ_MULT", "cache_write_mult": "PSA_PRICE_CACHE_WRITE_MULT"}
 _POSITIVE = ["max_steps", "question_timeout_s", "call_timeout_s", "max_output_tokens", "max_input_tokens_total",
-             "max_output_tokens_total", "cost_cap_usd", "eval_cost_cap_usd", "eval_total_cap_usd"]
+             "max_output_tokens_total", "cost_cap_usd", "eval_cost_cap_usd", "eval_total_cap_usd", "session_max_turns",
+             "session_max_chars"]
 
 
 def _cast(name: str, caster, raw):
@@ -103,7 +111,7 @@ def load_config(env: Mapping[str, str] | None = None, path: Path = DEFAULT_CONFI
     if not isinstance(price_raw, dict) or set(price_raw) != set(_PRICE_ENV):
         raise ConfigError(f"price must hold exactly {sorted(_PRICE_ENV)}")
     values["price"] = Price(**{k: _cast(f"price.{k}", float, env.get(var, price_raw[k])) for k, var in _PRICE_ENV.items()})
-    for key in ("tables_dir", "trace_dir", "concepts_file", "native_bin", "eval_spend_file", "golden_set_file"):
+    for key in ("tables_dir", "trace_dir", "concepts_file", "native_bin", "eval_spend_file", "golden_set_file", "memory_file"):
         p = Path(values[key])
         values[key] = p if p.is_absolute() else Path(root) / p
     cfg = Config(root=Path(root), **values)
@@ -117,6 +125,10 @@ def validate(cfg: Config) -> None:
             raise ConfigError(f"{name} must be positive")
     if cfg.max_retries < 0:
         raise ConfigError("max_retries must be 0 or more")
+    if cfg.memory_max_hands < 0:
+        raise ConfigError("memory_max_hands must be 0 or more (0 disables storing hands)")
+    if cfg.session_max_turns < KEEP_TURNS:
+        raise ConfigError(f"session_max_turns must be at least {KEEP_TURNS} (the turns always kept verbatim)")
     if not cfg.model.strip():
         raise ConfigError("model must not be empty")
     if cfg.llm_mode not in LLM_MODES:
