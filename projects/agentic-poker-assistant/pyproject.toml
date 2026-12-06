@@ -1,0 +1,20 @@
+[project]
+name = "poker-assistant"
+version = "0.1.0"
+description = "Poker study assistant agent (NL Hold'em 6-max 100bb cash)"
+requires-python = ">=3.11"
+dependencies = ["PyYAML==6.0.4"]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

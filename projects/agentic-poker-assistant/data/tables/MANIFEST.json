@@ -1,0 +1,82 @@
+{
+  "generated_at": "2026-12-06T19:13:41Z",
+  "generator": "scripts/generate_tables.py",
+  "generator_version": "1.0.0",
+  "tables": {
+    "combos": {
+      "generator_version": "1.0.0",
+      "max_std_error": 0.0,
+      "method": "exact",
+      "rows": 3458,
+      "samples": null,
+      "seed": null,
+      "sha256": "f14e60322437a0766ec2d068a3245424ec39220d0d03098ddc1c16aa06397772"
+    },
+    "draw_probs": {
+      "generator_version": "1.0.0",
+      "max_std_error": 0.0,
+      "method": "exact",
+      "rows": 25,
+      "samples": null,
+      "seed": null,
+      "sha256": "6cbe243354ed5fb86eaf101e7827174f14c148d3b5702c4f8791e066e4bf265d"
+    },
+    "hand_category_probs": {
+      "generator_version": "1.0.0",
+      "max_std_error": 0.0,
+      "method": "exact",
+      "rows": 18,
+      "samples": null,
+      "seed": null,
+      "sha256": "9096fe21b34d23320f8ce9100efb10cbccfa8860ec1314dde9b24577490c786c"
+    },
+    "headsup_matchups": {
+      "generator_version": "1.0.0",
+      "max_std_error": 0.0,
+      "method": "exact",
+      "note": "samples = boards per suit pair (C(48,5)); every non-conflicting suit pair enumerated",
+      "rows": 26,
+      "samples": 1712304,
+      "seed": null,
+      "sha256": "d712102fb96968f7421557fcdf4f1b61a4497773015335c653928b2774284214"
+    },
+    "opening_ranges": {
+      "generator_version": "1.0.0",
+      "max_std_error": 0.0,
+      "method": "sourced",
+      "rows": 845,
+      "samples": null,
+      "seed": null,
+      "sha256": "a4a78cb86ceaee6af1a0204d7a57699f88775b9e8716cc9f84ce584d77ec0b2f",
+      "source_file": "data/source/opening_ranges_baseline.txt"
+    },
+    "outs_to_equity": {
+      "generator_version": "1.0.0",
+      "max_std_error": 0.0,
+      "method": "exact",
+      "rows": 40,
+      "samples": null,
+      "seed": null,
+      "sha256": "c00f2a538db3b7ee81125a35ff17b6cb54444ac593ff68c94399d39caa7b0567"
+    },
+    "pot_odds": {
+      "generator_version": "1.0.0",
+      "max_std_error": 0.0,
+      "method": "exact",
+      "rows": 8,
+      "samples": null,
+      "seed": null,
+      "sha256": "e1a3c06945c2df52888afd5740a49b3cb680ea31a8b0ea8fb0aadb9d02e44b44"
+    },
+    "preflop_vs_random": {
+      "generator_version": "1.0.0",
+      "max_std_error": 0.00035,
+      "method": "monte_carlo",
+      "rows": 169,
+      "samples": 2000000,
+      "seed": 20260101,
+      "seed_rule": "per-hand seed = seed * 1000 + index of the hand in canonical order",
+      "sha256": "d158c64171fd0b9c2c9afaaa927a3080873aff952644384c00edcf6f75eaef73"
+    }
+  }
+}

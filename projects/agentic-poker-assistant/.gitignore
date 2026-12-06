@@ -1,0 +1,9 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# built native helper and runtime data (regenerable)
+data/bin/
+data/memory/
+data/traces/
