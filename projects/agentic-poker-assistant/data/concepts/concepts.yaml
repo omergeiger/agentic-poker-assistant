@@ -1,0 +1,83 @@
+# Curated concept notes for the concept_note tool (PRD 4.1.6, FR-15). Plain language, one definition and one
+# "when it matters" line each. No digits anywhere: every figure comes from a table or calculator tool (D2).
+# Drafted by the developer from the PRD 4.1.6 list; poker-domain-expert review requested (see increment 2 report).
+- id: position
+  name: Position
+  definition: Acting later in a betting round means you see what opponents do before you decide, which is information for free.
+  when_it_matters: It is the main reason ranges widen toward the button and tighten in early seats, and why the same hand plays better in position.
+- id: pot_odds
+  name: Pot odds
+  definition: The price a call offers, written as the pot after the bet to the amount you must call; compare it with your chance of winning.
+  when_it_matters: Any time you face a bet and need to decide whether calling can be profitable on direct odds alone.
+- id: required_equity
+  name: Required (break-even) equity
+  definition: The share of the final pot you must win for a call to break even, equal to the call divided by the pot after the call.
+  when_it_matters: When you compare a draw or a hand against a bet; if your equity is above it, the call has positive expectation before implied odds.
+- id: implied_odds
+  name: Implied odds
+  definition: Extra money you expect to win on later streets when you hit, which can justify a call that direct pot odds alone do not.
+  when_it_matters: Drawing hands and small pairs against opponents who pay off, with deep stacks and a hidden hand.
+- id: reverse_implied_odds
+  name: Reverse implied odds
+  definition: The risk of losing extra money on later streets when you hit but your hand is second best.
+  when_it_matters: Weak top pairs, dominated high cards and the low end of a straight, especially out of position.
+- id: outs_and_rule_of_four_and_two
+  name: Outs and the rule of four and two
+  definition: Outs are the unseen cards that improve your hand; multiplying them by four on the flop or two on the turn gives a quick estimate of your chance to hit.
+  when_it_matters: At the table-style mental estimate; it overshoots when you have many outs, so use the exact table when precision matters.
+- id: equity_realization
+  name: Equity and equity realization
+  definition: Equity is your share of the pot if all cards were dealt out; equity realization is how much of it you actually collect given position and playability.
+  when_it_matters: Out-of-position and hard-to-play hands realize less than their raw equity, while suited and connected hands in position realize more.
+- id: continuation_bet
+  name: Continuation bet
+  definition: A bet on the flop by the player who raised before the flop, whether or not the flop helped them.
+  when_it_matters: It works best on boards that favor the preflop raiser's range and against opponents who fold too often.
+- id: value_bluff_semi_bluff
+  name: Value bet, bluff and semi-bluff
+  definition: A value bet wants worse hands to call, a bluff wants better hands to fold, and a semi-bluff bets a draw that can improve if called.
+  when_it_matters: When choosing whether and how to bet; a semi-bluff wins in two ways, by folds and by hitting.
+- id: fold_equity
+  name: Fold equity
+  definition: The chance that the opponent folds to your bet, which adds profit on top of your equity when called.
+  when_it_matters: Bluffs, semi-bluffs and shoves; it is zero against opponents who never fold.
+- id: three_bet_four_bet
+  name: Three-bet and four-bet
+  definition: Preflop, the open is the first raise, the three-bet is the re-raise and the four-bet is the re-raise of that.
+  when_it_matters: When describing preflop aggression and choosing between calling, re-raising and folding against an open.
+- id: minimum_defense_frequency
+  name: Minimum defense frequency
+  definition: The share of your range you must continue with against a bet so that a bluff cannot show an automatic profit; the pot divided by the pot after the bet.
+  when_it_matters: When deciding how often to call or raise against a bet size in theory; it is a guide, not a rule against exploitable opponents.
+- id: blockers
+  name: Blockers
+  definition: Cards in your hand that remove combinations from the opponent's range, for example holding an ace makes ace-ace and ace-king less likely.
+  when_it_matters: Choosing bluffs and thin calls; blocking the opponent's strong holdings makes a bluff more likely to work.
+- id: range_thinking
+  name: Range versus hand thinking
+  definition: Reasoning about the whole set of hands a player can have in a spot rather than a single guessed hand.
+  when_it_matters: Almost every postflop decision; narrowing the range street by street is more reliable than putting someone on one hand.
+- id: spr
+  name: Stack-to-pot ratio
+  definition: The effective stack divided by the pot on the flop; a low value favors committing with top pair, a high value favors drawing and implied-odds hands.
+  when_it_matters: Planning how a hand can play out after the flop and which holdings are worth building a pot with.
+- id: set_mining
+  name: Set mining
+  definition: Calling a raise with a small pair hoping to flop three of a kind, which pays off through the large stacks you can win when you hit.
+  when_it_matters: Deep stacks against an opponent who will pay off; it is a poor idea when stacks are short.
+- id: domination
+  name: Domination
+  definition: Holding a hand that shares a card with a better hand, so that you are the underdog even when you hit your pair, such as ace-jack against ace-queen.
+  when_it_matters: Kicker problems with weak aces and weak kings, particularly against early-position raisers.
+- id: pot_control
+  name: Pot control
+  definition: Choosing checks or smaller bets with medium-strength hands to keep the pot small when you are not ready to play for stacks.
+  when_it_matters: Marginal made hands that beat bluffs but lose to stronger holdings, usually out of position.
+- id: bankroll_variance
+  name: Bankroll management and variance
+  definition: Matching the stakes you play to the money set aside for poker so that normal downswings do not force you to quit; variance is the natural swing in results.
+  when_it_matters: Choosing stakes and handling losing runs; study tool only, play within your means and seek help if gambling stops being fun.
+- id: tilt
+  name: Tilt
+  definition: Emotional, off-strategy play after a bad beat or a losing run; the usual cure is a set stop rule and a break.
+  when_it_matters: After losses or frustration; decide in advance when to stop a session rather than in the moment.

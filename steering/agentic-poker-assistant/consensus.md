@@ -1,23 +1,24 @@
 ## Last Updated
-2026-12-06T19:22:05Z
+2026-12-06T19:31:06Z
 
 ## Current Phase
 Build
 
 ## What We Did This Cycle
-- Architect reviewed increment 1: approved, no code changes. Ruled on the 5 developer gaps (amended DESIGN.md check 2, check 7, layout, section 6 pins; added ADR-11 for conventions).
-- QA ran the increment 1 gates: 113/113 unit, stub grep clean, regeneration byte-identical, 10/10 validation, 21/21 reference values, mutation check caught. QA could not confirm reference items 3 and 4 (AKo vs QQ, AA vs KK) against a named source and marked them blocked.
-- Poker-domain-expert cleared R-3/R-4 by independent exact enumeration (AKo vs QQ 0.432423, AA vs KK 0.819461; match the table to 6 decimals), with partial page corroboration. No values or tolerances changed.
-- Increment 1 closed as done: architect approved, every QA gate passed, references resolved.
+- Developer implemented increment 2 (calculation tools): 8 lookup tools, 8 calculators, concept_note, 2 local helpers, `hvr` added to equity_core.c, 20-concept file. 312/312 unit tests pass (113 prior + 199 new), stub grep clean, tables unchanged.
+- Architect reviewed increment 2: verdict changes-needed (no code defects). Accepted all 8 developer gaps in new ADR-12 and amended DESIGN.md (layout, section 4.2, section 10).
+- Required changes before closing: tighten the hvr Monte Carlo test tolerance to about 0.005; add a 3-combo MC vs exact-average test; add an AsKs vs all-combos vs preflop_vs_random test (0.5 pp); add tests/test_tools_envelope.py; poker-domain-expert review of concepts.yaml.
+- QA gates not run this cycle (increment is not yet clean).
 - Acknowledged directives: D1, D2, D3, D4, D5, D6, D7, D8, D9, D10, D11, A1-A7
 
 ## Key Decisions
-- Increment 1 is done. The one source-gap was resolved by independent enumeration, not by loosening a tolerance (G7).
-- References 1 and 2 remain "corroborated only" and 7-10 are recomputed or partial. This is accepted under TEST_PLAN section 4, since the spec minimum of independent references is met.
-- The tolerance tightening for items 3 and 4 (to 1e-4) is optional and deferred. It is not needed for the gate.
+- Increment 2 stays in-progress: changes-needed sends it back to the developer (per the Build rule), no skipping ahead to increment 3.
+- Preflop hand_vs_range uses fixed-seed Monte Carlo (seed 20260101, 200k trials) with std_error and "about" labeling (ADR-12); boards of 3+ cards are exact.
+- Source tags for multi-row results use `*`; the increment 4 gate compares tags by table name only and matches error_pp by absolute value.
+- concepts.yaml content is owned by the poker-domain-expert, so it needs expert review before the increment closes.
 
 ## Next Action
-Start increment 2 (deterministic calculation tools): delegate to developer with tests per DESIGN.md, then architect conformance review, then qa-engineer gates. Never start increment 3 while increment 2 is red or unreviewed.
+Increment 2 rework: delegate to developer for the 4 test changes (tolerance, 2 new MC checks, test_tools_envelope.py), then poker-domain-expert to review data/concepts/concepts.yaml, then qa-engineer to run the increment 2 gates (and architect re-check if QA or the developer find anything). Do not start increment 3 until increment 2 is reviewed and green.
 
 ## Team State
 Phase gates:
@@ -26,7 +27,7 @@ Phase gates:
 
 Doc maturity (none / draft / reviewed / final):
 - PRD.md: final
-- DESIGN.md: final (amended cycle 5: ADR-11, layout, checks 2 and 7, pins)
+- DESIGN.md: final (amended cycle 6: ADR-12, layout, section 4.2, section 10)
 - TEST_PLAN.md: reviewed (section 14 evidence log added cycle 5)
 - EVAL_REPORT.md: none
 - DEPLOY_LOCAL.md: none
@@ -34,8 +35,8 @@ Doc maturity (none / draft / reviewed / final):
 - golden_set.yaml: reviewed (50 items)
 
 Build increments (todo / in-progress / reviewed / done):
-1. tables + generation + validation: done (architect approved, QA gates pass, refs resolved)
-2. calculation tools: todo (next)
+1. tables + generation + validation: done
+2. calculation tools: in-progress (implemented, architect changes-needed, rework pending)
 3. agent loop (mocked LLM): todo
 4. guardrail + output gate: todo
 5. memory (in-session + post-session): todo
@@ -43,7 +44,7 @@ Build increments (todo / in-progress / reviewed / done):
 7. terminal client: todo
 8. HTTP API + /health: todo
 
-Tests: unit 113/113 (QA-verified), integration 0/0, e2e 0/0
+Tests: unit 312/312 (developer-reported; not yet QA-verified), integration 0/0, e2e 0/0
 Last eval: not run (overall -, situations -, statistics -, ranges -, concepts -, out-of-scope -, adversarial -, untraceable numbers -, cost -); cumulative live spend $0.00
 ANTHROPIC_API_KEY available: unknown (QA checks at Verify; not checked this cycle)
 Blockers: none

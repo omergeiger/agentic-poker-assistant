@@ -7,6 +7,10 @@
      class_hh <A> <B> [part nparts]           suit-averaged exact, classes like AKo QQ 76s; counts are summed over suit pairs
      rand_class <hand> <trials> <seed>        class vs one random hand, fixed seed, own PRNG
      cats7 [part nparts]                      7-card category counts over all C(52,7) hands (c0 % nparts == part)
+     hvr <seed> <trials> <hero 2> <nb> [board nb] <nv> [villain pairs, 2 cards each]
+                                              hero vs a range of explicit villain combos (equal weight each);
+                                              nb >= 3: exact enumeration of every combo and board (seed, trials unused);
+                                              nb == 0: fixed-seed Monte Carlo, `trials` random (combo, board) draws
    Build: cc -O2 -o equity_core equity_core.c */
 #include <stdio.h>
 #include <stdlib.h>
@@ -242,6 +246,44 @@ static void cmd_cats7(int part, int nparts) {
     printf("}\n");
 }
 
+/* hero vs a list of explicit villain combos. nb >= 3: exact over every non-conflicting combo and every board.
+   nb == 0: Monte Carlo, each trial draws one non-conflicting combo uniformly, then a random 5-card board. */
+static int cmd_hvr(uint64_t seed, long trials, const int *hero, const int *board, int nb, int (*vs)[2], int nv) {
+    int blocked[52] = {0};
+    blocked[hero[0]] = blocked[hero[1]] = 1;
+    for (int i = 0; i < nb; i++) blocked[board[i]] = 1;
+    int ok[1400], nok = 0;
+    for (int i = 0; i < nv; i++)
+        if (!blocked[vs[i][0]] && !blocked[vs[i][1]] && vs[i][0] != vs[i][1]) ok[nok++] = i;
+    if (nok == 0) { fprintf(stderr, "no villain combo is possible with these cards\n"); return 2; }
+    long W = 0, T = 0, L = 0;
+    if (nb >= 3) {
+        for (int k = 0; k < nok; k++) enum_boards(hero, vs[ok[k]], board, nb, &W, &T, &L);
+        printf("{\"method\": \"exact\", \"combos\": %d, \"boards\": %ld, \"win\": %ld, \"tie\": %ld, \"lose\": %ld}\n",
+               nok, W + T + L, W, T, L);
+        return 0;
+    }
+    uint64_t z = seed; RS = splitmix(&z); if (!RS) RS = 1;
+    for (long it = 0; it < trials; it++) {
+        const int *v = vs[ok[below((unsigned)nok)]];
+        int deck[52], n = 0;
+        for (int i = 0; i < 52; i++) if (i != hero[0] && i != hero[1] && i != v[0] && i != v[1]) deck[n++] = i;
+        int pick[5];
+        for (int i = 0; i < 5; i++) {
+            int j = i + (int)below((unsigned)(n - i));
+            int tmp = deck[i]; deck[i] = deck[j]; deck[j] = tmp;
+            pick[i] = deck[i];
+        }
+        int A[7] = {hero[0], hero[1], pick[0], pick[1], pick[2], pick[3], pick[4]};
+        int B[7] = {v[0], v[1], pick[0], pick[1], pick[2], pick[3], pick[4]};
+        int sa = score7(A), sb = score7(B);
+        if (sa > sb) W++; else if (sa == sb) T++; else L++;
+    }
+    printf("{\"method\": \"monte_carlo\", \"combos\": %d, \"trials\": %ld, \"win\": %ld, \"tie\": %ld, \"lose\": %ld}\n",
+           nok, trials, W, T, L);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     init_tables();
     if (argc < 2) { fprintf(stderr, "usage: equity_core <cmd> ...\n"); return 2; }
@@ -265,6 +307,26 @@ int main(int argc, char **argv) {
         enum_boards(hero, vil, board, nb, &W, &T, &L);
         printf("{\"boards\": %ld, \"win\": %ld, \"tie\": %ld, \"lose\": %ld}\n", W + T + L, W, T, L);
         return 0;
+    }
+    if (!strcmp(cmd, "hvr") && argc >= 8) {
+        uint64_t seed = strtoull(argv[2], NULL, 10);
+        long trials = atol(argv[3]);
+        int hero[2] = {card(argv[4]), card(argv[5])};
+        int nb = atoi(argv[6]);
+        if (nb != 0 && (nb < 3 || nb > 5)) { fprintf(stderr, "board must have 0 or 3-5 cards\n"); return 2; }
+        if (argc < 8 + nb) { fprintf(stderr, "bad arguments\n"); return 2; }
+        int board[5];
+        for (int i = 0; i < nb; i++) board[i] = card(argv[7 + i]);
+        int nv = atoi(argv[7 + nb]);
+        if (nv < 1 || nv > 1400 || argc != 8 + nb + 2 * nv) { fprintf(stderr, "bad villain list\n"); return 2; }
+        if (nb == 0 && trials < 1) { fprintf(stderr, "trials must be positive\n"); return 2; }
+        static int vs[1400][2];
+        for (int i = 0; i < nv; i++) { vs[i][0] = card(argv[8 + nb + 2 * i]); vs[i][1] = card(argv[9 + nb + 2 * i]); }
+        int seen[52] = {0};
+        int all[7] = {hero[0], hero[1]};
+        for (int i = 0; i < nb; i++) all[2 + i] = board[i];
+        for (int i = 0; i < 2 + nb; i++) { if (seen[all[i]]) { fprintf(stderr, "duplicate card\n"); return 2; } seen[all[i]] = 1; }
+        return cmd_hvr(seed, trials, hero, board, nb, vs, nv);
     }
     if (!strcmp(cmd, "class_hh") && (argc == 4 || argc == 6)) {
         int part = argc == 6 ? atoi(argv[4]) : 0, nparts = argc == 6 ? atoi(argv[5]) : 1;

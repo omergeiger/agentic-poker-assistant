@@ -42,3 +42,10 @@ def tables_copy(tmp_path) -> Path:
     dst = tmp_path / "tables"
     shutil.copytree(DEFAULT_TABLES_DIR, dst)
     return dst
+
+
+@pytest.fixture(scope="session")
+def tools(native_bin):
+    """ToolRegistry over the committed tables and the freshly compiled equity_core (increment 2)."""
+    from poker_assistant.tools import ToolRegistry
+    return ToolRegistry(native_bin=native_bin)
