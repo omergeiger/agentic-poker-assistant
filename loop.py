@@ -237,6 +237,9 @@ def run_cycle(
         # does not reach the child; the cycle finishes and the loop exits
         # gracefully at the next stop-event check.
         start_new_session=True,
+        # Headless sessions end when the orchestrator ends its turn, killing any
+        # background sub-agent or shell with its work lost. Force foreground.
+        env={**os.environ, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"},
     )
 
     timed_out = False

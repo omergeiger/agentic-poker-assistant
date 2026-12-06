@@ -172,7 +172,7 @@ You are the <role> for this agent team. <2-3 sentences on responsibilities and s
 
 ### `src/resources/PROMPT.md`
 
-Replace the `<!-- DOMAIN-SPECIFIC -->` placeholders. Do **not** add a domain role persona - the orchestrator stays generic. Fill in:
+Replace the `<!-- DOMAIN-SPECIFIC -->` placeholders. Keep the first line `# AgentTeam - Cycle Prompt` unchanged: `watch_cycle.py` tells cycle sessions from interactive ones by it. Do **not** add a domain role persona - the orchestrator stays generic. Fill in:
 - **Delegation strategy** across the sub-agents (ordering, when to involve which, max per cycle).
 - **Domain output rules**: deliverables → `projects/<name>/` (domain-native filenames, no framework stamps); by-product docs → `auto-outputs/<name>/docs/` named `cycle-NNNN-<timestamp>-<persona>-<slug>.md`; quality bar; when to escalate to Open Questions.
 - **An explicit instruction to apply each generated skill by its namespaced name** (e.g. "format every digest per the `loop-plugin:digest-format` skill").

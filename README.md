@@ -59,6 +59,7 @@ adaptable-agent-team/
 ├── LICENSE                    # MIT
 ├── TRY_IT.md                  # Hands-on walkthrough: /adapt a daily digest team and run it
 ├── loop.py                    # Main loop entrypoint
+├── watch_cycle.py             # Live view of the running cycle: orchestrator + sub-agent tool calls (stdlib only)
 ├── config.yaml                # Top-level config (active project, toggles)
 ├── requirements.txt
 ├── .claude/
@@ -121,6 +122,7 @@ Edit `steering/<active>/human_directives.md` - the human's only write channel (a
 - **`steering/<active>/consensus.md`** - current state at a glance: phase, what the last cycle did, the next action, and open questions.
 - **`projects/<active>/`** - the actual deliverables to judge the work by.
 - **`auto-outputs/<active>/docs/`** - per-cycle by-products: each persona's synthesized turn, named `cycle-NNNN-<timestamp>-<persona>-<slug>.md`.
+- **Live, while a cycle runs** - `python3 watch_cycle.py` in a second terminal prints every message and tool call from the orchestrator and each sub-agent, in time order and labeled by role, plus the cycle start/end lines from `loop.log`. It follows the next cycle automatically. Labels come from the agent type Claude Code records for each sub-agent, so they match whatever team `/adapt` generated: squad roles get a fixed color in `squad` order, and anything else (a built-in agent such as `general-purpose`) is gray. `--history N` replays only the last N events on attach, `--full` prints longer lines, and `--repo PATH` watches the loop in another checkout (needed when running the script from a git worktree). It reads Claude Code's own session transcripts, so it works without `verbosity`.
 - **`auto-outputs/<active>/logs/cycle-NNNN-<timestamp>/`** - per-cycle audit trail (`prompt.md`, `output.json`, `metadata.json`, and `transcript.jsonl` when `verbosity` is on).
 - **History over time** - the per-cycle git history of `consensus.md` (with `git_sync`), or the `auto-outputs/<active>/memory/consensus-step-NNNN.md` snapshots when it is off.
 
@@ -191,6 +193,7 @@ Each iteration:
 
 ### Logging & Visibility
 - Every cycle writes to `auto-outputs/<active>/logs/cycle-NNNN-<timestamp>/`: the full prompt sent to the orchestrator, the CLI's final output, and cycle metadata (exit code, cost, duration). See "Project Workspace Layout" for the per-file breakdown.
+- `watch_cycle.py` follows the running cycle live from Claude Code's session transcripts (`~/.claude/projects/<encoded repo path>/`, where every non-alphanumeric character of the path becomes `-`; sub-agents under `<session>/subagents/`, roles from their `.meta.json`), independent of `verbosity`. It finds the cycle session by the `# AgentTeam - Cycle Prompt` heading, so `PROMPT.md` must keep it. See [Review progress](#4-review-progress).
 - `verbosity` flag in config.yaml: when verbose, the loop uses `--output-format stream-json` and persists the full transcript - including the orchestrator's Task-tool delegations to workers, which captures the per-agent prompts. The direction is maximum visibility into the loop from logs alone.
 
 ### Runtime Guardrails (enforced via prompt + loop)

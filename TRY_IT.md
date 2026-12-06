@@ -94,6 +94,8 @@ If it fails, show the last 30 lines of loop.log and the cycle's output.json. Rep
 
 Prefer to watch it live? Run `.venv/bin/python loop.py` in a terminal at the repo root instead (the log prints as the cycle runs), then paste the prompt above without its first two lines so the session only checks the results.
 
+To see what each sub-agent is doing while the cycle runs, run `python3 watch_cycle.py` in a second terminal at the repo root. It prints every tool call of the orchestrator and each role as it happens.
+
 ### Three cycles (continuous)
 
 `single_cycle: true` exits after one cycle regardless of `--cycles`, so this switches to continuous mode and caps the run at three. Three digests on the same day are a good test of the no-repeat rule. Paste this:
