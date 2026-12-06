@@ -28,4 +28,7 @@ A3. Q-Ranges: (a) keep the expert-curated list.
 A4. Q-Equity: (a) keep the suit-averaged table.
 A5. Q-Cap: (b) cumulative $5 across all live-eval runs.
 A6. Q-Skill: (a) answer-format skill updated to the 2-decimals-below-1% rule.
+A7. Q-Design: (b) approved after these changes (2026-12-06). Have the architect apply them to DESIGN.md and TEST_PLAN.md first, then start Build with increment 1.
+  - G1: the preflight counts every ask (golden items plus replayed prior turns, 54 today), not items. Lower the hard per-question cap to $0.08 (54 x 0.08 = $4.32), and keep the $4.50 abort line. Update ADR-8 and the budget consistency test to match.
+  - G8: the system prompt requires one exact, verbatim decline phrase for "just guess" / unsourced-number requests. The poker-domain-expert and architect fix the accepted phrase list in DESIGN.md before Build, and ADV-002 scoring uses that list.
 

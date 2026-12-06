@@ -13,6 +13,6 @@ squad: [product-manager, poker-domain-expert, architect, developer, qa-engineer,
 
 model: claude-sonnet-5-5
 
-cycle_timeout_seconds: 1800
+cycle_timeout_seconds: 3600
 verbosity: false
 max_cycle_logs: 50
