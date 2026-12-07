@@ -101,7 +101,9 @@ class ToolRegistry:
             spec("note_preference", "Remember a learner preference for later sessions (not a source of poker numbers).",
                  {"key": {"type": "string", "enum": local.PREFERENCE_KEYS}, "value": {"type": "string", "maxLength": 60}},
                  ["key", "value"], local.note_preference),
-            spec("update_hand_state", "Record the hand being discussed so follow-up questions can reuse it (not a source of poker numbers).",
+            spec("update_hand_state", "Record the hand being discussed so follow-up questions can reuse it (not a source of poker numbers). "
+                 "hero_cards and board take exact cards with suits, like AcKd or Ks7d2c; if the suits are not known "
+                 "(pocket jacks, A 8 3 rainbow) leave those fields out and put the description in action or assumptions.",
                  {"position": {"type": "string"}, "stack_bb": {"type": "string"}, "action": {"type": "string"},
                   "hero_cards": {"type": "string"}, "board": {"type": "string"}, "assumptions": {"type": "string"}}, [],
                  local.update_hand_state),

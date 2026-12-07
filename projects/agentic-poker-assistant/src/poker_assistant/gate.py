@@ -27,6 +27,9 @@ LOW_CONFIDENCE = "low - some figures could not be verified"
 _BACKTICK = re.compile(r"`[^`]*`")
 # A12a: a numeric rank is not exempt when a digit, ".digit", "%" or ":" follows, or a quantity word comes within 2 words
 _RANK_AHEAD = r"(?!\d|\.\d|%|:|(?:[\s,;]+\w+){0,2}?[\s,;]*(?:outs?|combos?|cards?|bb|pp|to 1|percent|times)\b)"
+_PAIR = r"(?:22|33|44|55|66|77|88|99)"
+# a pair name is a hand, not a quantity, unless a quantity word or unit comes next ("22 outs", "55 hands", "77 percent")
+_PAIR_AHEAD = r"(?!\d|\.\d|%|:|(?:[\s,;]+\w+){0,2}?[\s,;]*(?:outs?|combos?|cards?|bb|pp|to 1|percent|times|hands?|pairs?|bets?|chips?)\b)"
 _EXEMPT = [re.compile(p, flags) for p, flags in (
     (r"\b[2-9][- ]?card\b", re.I),                       # 5-card, 7 card, 2-card hand-size labels
     (r"\b[2-9]card\b", re.I),                            # 5card / 7card enum spellings
@@ -43,6 +46,11 @@ _EXEMPT = [re.compile(p, flags) for p, flags in (
     (r"\b(?:10|[2-9])\s+or\s+(?:a\s+)?(?:10|[2-9])\b" + _RANK_AHEAD, re.I),
     (r"\b(?:a|an)\s+(?:10|[2-9])\b(?!\s+or\s+(?:a\s+)?(?:10|[2-9])\b)" + _RANK_AHEAD, re.I),
     (r"\b10[cdhs]\b", 0),                               # 10s
+    # pocket-pair hand names (A13 fix, SIT-009): 22+, 77-22, "77, 66 and 22", "pocket 88", "pairs like 55"
+    (r"\b" + _PAIR + r"\+", 0),
+    (r"\b" + _PAIR + r"(?:\s*(?:,|/|-|\u2013|\u2014|to|down to|through|thru|or|and|&)\s*(?:and\s+|or\s+)?" + _PAIR
+     + r"\b)+" + _PAIR_AHEAD, re.I),
+    (r"\b(?:pocket|pairs?(?: of)?|like|such as|e\.g\.|hands?|hold(?:ing)?|have|with|from)\s+" + _PAIR + r"\b" + _PAIR_AHEAD, re.I),
 )]
 _NUMBER = re.compile(r"(?P<ratio>\d+(?:\.\d+)?):1\b|(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)")
 _EPS = Decimal("0.000001")
@@ -64,6 +72,19 @@ def _mask(text: str) -> str:
     for pat in _EXEMPT:
         text = pat.sub(lambda m: " " * len(m.group()), text)
     return text
+
+
+_USER_RANK_PATTERNS = _EXEMPT[10:13]      # the rank-numeral patterns ("A 8 3", "K-7-2", "a 5 or a 10")
+
+
+def user_rank_numbers(text: str) -> list[NumberToken]:
+    """Numerals the user wrote as card ranks ("A 8 3 rainbow"): the exemption masks them, but they are the user's own
+    numbers, so a reply restating the board may use them. Suited card names ("7d", "Ks 7d 2c") add nothing."""
+    out = []
+    for pat in _USER_RANK_PATTERNS:
+        for m in pat.finditer(_BACKTICK.sub(" ", text)):
+            out.extend(NumberToken(d, Decimal(d), 0, False, False, False) for d in re.findall(r"10|[2-9]", m.group()))
+    return out
 
 
 def extract_numbers(text: str) -> list[NumberToken]:
@@ -109,7 +130,7 @@ def allowed_values(results: list[dict], user_texts: list[str]) -> list[tuple[Dec
         elif isinstance(leaf, str):
             allowed.extend((t.value, t.percent) for t in extract_numbers(leaf))
     for text in user_texts:
-        allowed.extend((t.value, t.percent) for t in extract_numbers(text))
+        allowed.extend((t.value, t.percent) for t in extract_numbers(text) + user_rank_numbers(text))
     return allowed
 
 

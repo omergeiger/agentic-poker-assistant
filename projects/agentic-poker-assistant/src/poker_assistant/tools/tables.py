@@ -201,7 +201,7 @@ def lookup_pot_odds(store: TableStore, bet_fraction: object) -> dict:
     row = store.get("pot_odds", bet_fraction=key)
     if row is None:
         raise ToolNotFound(f"no pot_odds row for {key}")
-    display = {"bet_fraction": key, "pot_odds_ratio": fmt_ratio(row["pot_odds_ratio"]),
+    display = {"bet_fraction": key, "bet_size": f"{fmt_num(f * 100, 0)}% of the pot", "pot_odds_ratio": fmt_ratio(row["pot_odds_ratio"]),
                "required_equity": fmt_pct(row["required_equity"]), "mdf": fmt_pct(row["mdf"]),
                "bluff_breakeven": fmt_pct(row["bluff_breakeven"])}
     return ok("lookup_pot_odds", {"bet_fraction": key}, f"table:pot_odds#{key}", display, rows=[row])

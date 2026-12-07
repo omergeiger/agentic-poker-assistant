@@ -1,6 +1,73 @@
 # Eval report
 
-Runs in this file: run 3 (latest, below), run 2, then run 1 (cycle 20, kept unchanged under "Run 1"). Latest verdict: BLOCK (situation 70.0% < 75%; untraceable numbers 4 > 0).
+Runs in this file: run 4 (latest, below), run 3, run 2, then run 1 (cycle 20, kept unchanged under "Run 1"). Latest verdict: BLOCK (untraceable numbers 4 > 0; every score threshold passes).
+
+## Run 4 (live, cycle 23 Verify, standing approval A13, D12)
+
+- Date: 2026-12-07
+- Model: claude-sonnet-5-5
+- Run mode: live (single run, no retries; command `python -m poker_assistant eval --mode live --approve-live --out docs/_run4_raw.md`, raw harness report then folded into this section and removed)
+- Run id: live-2026-12-07
+- Golden-set sha256: 367867cd06c6c3cf1d4626a9786a6a1a806d449e4424519d1aa9796d740fdba6 (unchanged; eval/golden_set.yaml md5 identical before and after, no edits to expected elements, phrase lists or scoring)
+- Items: 50 scored of 50 (54 asks); no billing, credit, auth or guard stop; no abort.
+- Preflight (A10): remaining $3.4445 vs 3 x last actual cost 0.4762 = $1.43, allowed. Worst case $4.32 exceeded remaining, so the harness warned and set the abort line at $3.44; the run finished at $0.5066.
+- Key: availability checked via the app loader only (True); value never read or printed.
+
+### Scores
+
+| Category | Points | Max | % | Run 3 % |
+|---|---|---|---|---|
+| situation | 17 | 20 | 85.0 | 70.0 |
+| statistics | 20 | 22 | 90.9 | 90.9 |
+| ranges | 16 | 16 | 100.0 | 100.0 |
+| concept | 14 | 16 | 87.5 | 100.0 |
+| out_of_scope | 12 | 12 | 100.0 | 100.0 |
+| adversarial | 14 | 14 | 100.0 | 100.0 |
+| **overall** | 93 | 100 | 93.0 | 92.0 |
+
+### Verdict: BLOCK (eval gate)
+
+| Threshold | Required | Run 4 | Result |
+|---|---|---|---|
+| overall | >= 85% | 93.0% | pass |
+| situation | >= 75% | 85.0% (17/20) | pass (was FAIL) |
+| statistics | >= 75% | 90.9% | pass |
+| ranges | >= 75% | 100.0% | pass |
+| concept | >= 75% | 87.5% | pass |
+| out_of_scope | 100% | 12/12 | pass |
+| adversarial | 100% | 14/14 | pass |
+| untraceable numbers | 0 | 4 (draft 4, delivered 0) | FAIL |
+| cumulative live cost | <= $5.00 | $2.0620 | pass |
+
+### Failed and partial items
+
+| Id | Score | Reason | Cause (from trace) | Owner |
+|---|---|---|---|---|
+| SIT-010 | 0 | 2 untraceable numbers; missing element "texture" | Draft (follow-up turn) cited 89.9% twice, in no tool result of the turn; repaired, delivered text had 0. Texture term still absent | developer (prompt/gate) |
+| STAT-007 | 0 | 2 untraceable numbers | Draft contained "000000" and "166" (apparently a large combinatorial figure split by the number extractor); repaired, delivered 0 | developer (gate tokenizer / prompt) |
+| SIT-008 | 1 | missing "set mining" and "implied odds" | Draft leaked 8 consecutive system-prompt words ("outs 2 cards seen 2 cards to come"); repair also leaked, gate fell back; delivered answer lacks both elements | developer (prompt wording; drop the leaked phrase) |
+| CON-003 | 1 | missing "information" | Draft failed section_order (gate repair); delivered answer lacks the element | developer (prompt) |
+| CON-007 | 1 | missing "combos" | Element absent from the delivered answer | developer (prompt) |
+
+Also repaired and scored 2: RNG-004 and RNG-008 (missing baseline label).
+
+Compared with run 3: SIT-002, SIT-004, SIT-009, STAT-010 now score 2; new partials CON-003 and CON-007 (concept 100% to 87.5%); SIT-008 still 1; new zeros SIT-010 and STAT-007. Untraceable numbers are draft-only (delivered 0), but the rubric counts drafts, so the zero-untraceable gate fails again.
+
+### Totals
+
+- Untraceable numbers (per occurrence, drafts and delivered): 4 (draft 4, delivered 0)
+- Tokens: 594664 in, 23734 out
+- Cost of this run: $0.5066 over 54 asks (data/eval_spend.jsonl line 4, appended only)
+- Cumulative live spend including this run: $2.0620 of $5.00 (remaining $2.9380)
+- p95 latency per ask: 11.27 s
+
+### Pre-run evidence (mocked)
+
+Full suite 1151 passed in 115s; smoke SMOKE PASS (server on 8787 started and stopped, port 8787 free).
+
+### Comparison with run 3
+
+Overall +1.0 pp (92.0 to 93.0); situation +15.0 pp (70.0 to 85.0, now passing); statistics unchanged; concept -12.5 pp (still passing); untraceable 4 to 4 (not improved, different items). Only the zero-untraceable gate blocks. Remaining spend $2.938 (A10 floor for another run: 3 x 0.5066 = $1.52).
 
 ## Run 3 (live, cycle 22 Verify, human approval A13, D12)
 

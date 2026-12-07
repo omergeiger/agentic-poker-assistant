@@ -131,7 +131,7 @@ def test_pot_odds_all_8_rows(tools):
 
 def test_pot_odds_half_pot_display_and_not_found(tools):
     env = tools.call("lookup_pot_odds", {"bet_fraction": 0.5})
-    assert env["display"] == {"bet_fraction": "0.5", "pot_odds_ratio": "3.0:1", "required_equity": "25.0%",
+    assert env["display"] == {"bet_fraction": "0.5", "bet_size": "50% of the pot", "pot_odds_ratio": "3.0:1", "required_equity": "25.0%",
                               "mdf": "66.7%", "bluff_breakeven": "33.3%"}
     assert tools.call("lookup_pot_odds", {"bet_fraction": 1.0})["source"] == "table:pot_odds#1"
     miss = tools.call("lookup_pot_odds", {"bet_fraction": 0.4})
