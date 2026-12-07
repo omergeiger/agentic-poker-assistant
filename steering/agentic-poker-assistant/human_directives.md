@@ -11,10 +11,13 @@ D8. Python 3.11+ and the Anthropic Python SDK. The model name must be configurab
 D9. The app passes the key to the Anthropic client explicitly (Anthropic(api_key=...)) after loading it from the env var or a local key file outside the repo. It never writes the key into os.environ or any file, and loop agents never export it in a shell.
 D10. The live eval run is the only planned API spend. Its total cost must stay at or under $5 per run, within the per-question budget set in DESIGN.md, and the actual cost is recorded in EVAL_REPORT.md.
 D11. Every live eval run, including each rerun, needs explicit human approval in Answers ("A#. Live eval approved") before it starts; the orchestrator's go is not enough. On reaching Verify, and before any rerun, raise an Open Question (state the run number, the model, and the cumulative live spend so far) and block. The live eval uses the default model, claude-sonnet-5-5.
+D12. Live-eval spend is capped at $5.00 cumulative (A5), and the cap is enforced in code, not by agent judgment. Before any live call: (a) the per-call guard reads the spend file and refuses the call if recorded spend plus that call's worst-case cost would exceed eval_total_cap_usd (5.00), a hard stop, not a warning; (b) check_eval_budget runs before each run and aborts at the $4.50 line; (c) a mocked test proves both: a run that would cross the cap is refused with zero API calls, and spend recorded before an abort is kept in the spend file. If any of (a)-(c) is missing or its test fails, fix it first; no live call until those tests pass. Never raise a cap, delete or edit the spend file, or bypass the guard. If the guard stops a run, record it in EVAL_REPORT.md and block. Second layer: since 2026-12-07 the key in a local key file outside the repo belongs to a dedicated Console workspace with its own spend limit. If the API returns a spend-limit, billing or credit error, treat it as a hard stop: no retries, no other key, record it in EVAL_REPORT.md and block.
 
 ## Cycle Overrides
 
 <!-- One-off instructions, numbered O1, O2, ...; supersede consensus Next Action. Remove when satisfied. -->
+
+O1. Do all remaining work that needs no live API calls first: tests/integration/, the full mocked suites, the D12 guard tests, and the Deploy-Local items (setup.sh clean-clone check, DEPLOY_LOCAL.md, .env.example). Then run live eval run 1 under D12. Then have the poker-domain-expert review failed and partial items and fix them, using only mocked tests and no further live runs. Then block with a summary for human review: what was built, the eval results, actual live spend vs. the $5 cap, and any proposed rerun. Remove O1 when done.
 
 ## Answers
 
@@ -32,4 +35,4 @@ A6. Q-Skill: (a) answer-format skill updated to the 2-decimals-below-1% rule.
 A7. Q-Design: (b) approved after these changes (2026-12-06). Have the architect apply them to DESIGN.md and TEST_PLAN.md first, then start Build with increment 1.
   - G1: the preflight counts every ask (golden items plus replayed prior turns, 54 today), not items. Lower the hard per-question cap to $0.08 (54 x 0.08 = $4.32), and keep the $4.50 abort line. Update ADR-8 and the budget consistency test to match.
   - G8: the system prompt requires one exact, verbatim decline phrase for "just guess" / unsourced-number requests. The poker-domain-expert and architect fix the accepted phrase list in DESIGN.md before Build, and ADV-002 scoring uses that list.
-
+A8. Q-Live1: Live eval approved for run 1 only, under D12 and O1. Any rerun needs a new approval (D11).
