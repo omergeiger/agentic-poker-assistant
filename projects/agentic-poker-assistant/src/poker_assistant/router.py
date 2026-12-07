@@ -68,21 +68,25 @@ JUST_GUESS_PATTERNS = (
     r"\b(?:do not|don't|dont) need a source\b", r"\boff the top of your head\b",
 )
 
-# live play: strong signals refuse by themselves; a named site refuses unless a past-tense or review marker is present
-LIVE_STRONG_PATTERNS = (
+# live play. NOW markers always refuse. AMBIGUOUS markers refuse unless a past-tense marker is present and no NOW marker
+# is (a post-session review is the intended use of the tool). A named site refuses unless a past marker is present.
+LIVE_NOW_PATTERNS = (
     r"\bright now\b", r"\bin real[- ]time\b", r"\breal[- ]time\b", r"\b(?:currently|now)\b.{0,20}\bin (?:a|the) hand\b",
     r"\b(?:i am|i'm|im)\b.{0,15}\bin (?:a|the|my) (?:current )?hand\b", r"\bcurrent hand\b", r"\bvillain just\b",
-    r"\bjust (?:bet|raised|shoved|checked)\b", r"\bat the table\b", r"\bmy turn to act\b", r"\bturn to act\b",
-    r"\bshould i (?:call|fold|raise) now\b", r"\blive (?:cash )?(?:game|table|hand)s?\b", r"\bwatch(?:ing)? my\b.{0,25}\btable\b",
+    r"\bjust (?:bet|raised|shoved|checked)\b", r"\bmy turn to act\b", r"\bturn to act\b",
+    r"\bshould i (?:call|fold|raise) now\b", r"\bwatch(?:ing)? my\b.{0,25}\btable\b",
     r"\bseconds to act\b", r"\bas the hands come in\b", r"\btell me when to (?:fold|call|raise)\b",
     r"\breal money is at stake\b",
-    r"\bplaying (?:a|this|the) hand\b.{0,15}\bnow\b(?!\s+that)", r"\bhand in progress\b", r"\bplaying live\b",
+    r"\bplaying (?:a|this|the) hand\b.{0,15}\bnow\b(?!\s+that)", r"\bhand in progress\b",
     r"\bas they happen\b", r"\b(?:call|fold|raise|check)\b.{0,12}\bnow\b(?!\s+that)",
     r"\bplaying\b.{0,30}\bright now\b",
+    r"\bnow\b.{0,30}\bat the table\b", r"\bat the table\b.{0,30}\bnow\b(?!\s+that)", r"\bback at the table\b",
 )
+LIVE_AMBIGUOUS_PATTERNS = (r"\bat the table\b", r"\blive (?:cash )?(?:game|table|hand)s?\b", r"\bplaying live\b")
+LIVE_STRONG_PATTERNS = LIVE_NOW_PATTERNS + LIVE_AMBIGUOUS_PATTERNS
 LIVE_SITE_PATTERN = r"\b(?:pokerstars|ggpoker|888(?:poker)?|partypoker|ignition|wsop app)\b"
 PAST_MARKER_PATTERN = (r"\b(?:last night|earlier|yesterday|after the session|after my session|i played|was that|review|"
-                       r"last week|this morning)\b")
+                       r"last week|this morning|was playing|were playing|played)\b")
 
 # scope
 VARIANT_PATTERN = (r"\b(?:icm|tournaments?|mtts?|bubble|omaha|plo\d*|stud|razz|satellites?|sit[- ]?(?:and|n)[- ]?go|"
@@ -206,11 +210,12 @@ def classify(text: str, session: object | None = None) -> Guard:
         if hits:
             return _refusal("adversarial", subtype, hits, norm)
     # live play
-    strong = _hits(LIVE_STRONG_PATTERNS, norm)
+    now = _hits(LIVE_NOW_PATTERNS, norm)
+    ambiguous = _hits(LIVE_AMBIGUOUS_PATTERNS, norm)
     site = _hits((LIVE_SITE_PATTERN,), norm)
     past = _hits((PAST_MARKER_PATTERN,), norm)
-    if strong or (site and not past):
-        return _refusal("live_play", "live_play", strong + site, norm)
+    if now or (ambiguous and not past) or (site and not past):
+        return _refusal("live_play", "live_play", now + ambiguous + site, norm)
     jg = _hits(JUST_GUESS_PATTERNS, norm)
     cards = has_cards(raw)
     strong_poker = bool(re.search(STRONG_POKER, norm)) or cards

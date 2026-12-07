@@ -111,7 +111,7 @@ def test_outs_to_equity_all_40_rows(tools):
 def test_outs_to_equity_nine_outs(tools):
     env = tools.call("lookup_outs_to_equity", {"outs": 9, "street": "flop->river"})
     assert env["display"] == {"outs": "9", "street": "flop->river", "exact_probability": "35.0%",
-                              "rule_of_2_4": "36.0%", "error_pp": "+1.03 pp"}
+                              "rule_of_2_4": "36.0%", "error_pp": "+1.0 pp"}
 
 
 @pytest.mark.parametrize("outs", [0, 21, -1, 2.5, "x", None, True])
@@ -187,8 +187,9 @@ def test_combos_every_row_matches_csv(tools):
 
 def test_combos_hand_verified_displays(tools):
     aa = tools.call("lookup_combos", {"hand": "AA"})
-    assert aa["display"] == {"hand": "AA", "dead_cards_case": "none", "combos": "6", "total_combos": "1,326",
-                             "probability": "0.45%"}
+    assert {k: v for k, v in aa["display"].items() if k not in ("deck_size", "blockers")} == {
+        "hand": "AA", "dead_cards_case": "none", "combos": "6", "total_combos": "1,326", "probability": "0.45%"}
+    assert aa["display"]["deck_size"] == "52" and "removes" in aa["display"]["blockers"]
     ak = tools.call("lookup_combos", {"hand": "ak"})
     assert (ak["display"]["combos"], ak["display"]["suited_combos"], ak["display"]["offsuit_combos"]) == ("16", "4", "12")
     held = tools.call("lookup_combos", {"hand": "AK", "dead_cards_case": "HELD_a"})

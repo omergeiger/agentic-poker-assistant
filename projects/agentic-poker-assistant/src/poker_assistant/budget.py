@@ -12,6 +12,7 @@ from .config import Config, Price
 from .llm import Usage
 
 CHARS_PER_TOKEN = 3.0   # conservative (real text is about 4): the projection must not under-estimate
+TYPICAL_OUTPUT_TOKENS = 400   # a normal reply is about 300 output tokens (live run 1: 31739 / 104 calls); max_output_tokens is the hard cap, not the expectation
 
 
 def usage_cost(price: Price, usage: Usage) -> float:
@@ -37,6 +38,7 @@ class QuestionBudget:
     cost_usd: float = 0.0
     tokens_in: int = 0
     tokens_out: int = 0
+    cache_warm: bool = False        # a call of this ask has read or written the prompt cache, so the next one reads it
     started: float = field(init=False)
 
     def __post_init__(self) -> None:
@@ -46,11 +48,16 @@ class QuestionBudget:
     def elapsed(self) -> float:
         return self.clock() - self.started
 
-    def projected_call_cost(self, estimated_input_tokens: int) -> float:
+    def projected_call_cost(self, estimated_input_tokens: int, cached_prefix_tokens: int = 0) -> float:
+        """Expected cost of the next call: the cached prefix (system prompt and tools) at the cache-read rate once the
+        cache is warm, the rest at the input rate, and a typical reply length (never above max_output_tokens)."""
         p = self.cfg.price
-        return 1e-6 * (estimated_input_tokens * p.input_per_mtok + self.cfg.max_output_tokens * p.output_per_mtok)
+        cached = min(cached_prefix_tokens, estimated_input_tokens) if self.cache_warm else 0
+        out = min(self.cfg.max_output_tokens, TYPICAL_OUTPUT_TOKENS)
+        return 1e-6 * ((estimated_input_tokens - cached) * p.input_per_mtok + cached * p.input_per_mtok * p.cache_read_mult
+                       + out * p.output_per_mtok)
 
-    def check(self, estimated_input_tokens: int) -> str | None:
+    def check(self, estimated_input_tokens: int, cached_prefix_tokens: int = 0) -> str | None:
         c = self.cfg
         if self.steps >= c.max_steps:
             return "step limit"
@@ -59,7 +66,7 @@ class QuestionBudget:
         if self.tokens_in + estimated_input_tokens > c.max_input_tokens_total \
                 or self.tokens_out + c.max_output_tokens > c.max_output_tokens_total:
             return "token limit"
-        if self.cost_usd + self.projected_call_cost(estimated_input_tokens) > c.cost_cap_usd:
+        if self.cost_usd + self.projected_call_cost(estimated_input_tokens, cached_prefix_tokens) > c.cost_cap_usd:
             return "cost cap"
         return None
 
@@ -67,6 +74,8 @@ class QuestionBudget:
         self.steps += 1
         self.tokens_in += usage.input_tokens + usage.cache_read_tokens + usage.cache_creation_tokens
         self.tokens_out += usage.output_tokens
+        if usage.cache_read_tokens or usage.cache_creation_tokens:
+            self.cache_warm = True
         cost = usage_cost(self.cfg.price, usage)
         self.cost_usd += cost
         return cost

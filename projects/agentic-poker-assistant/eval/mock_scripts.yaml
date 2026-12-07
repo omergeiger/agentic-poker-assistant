@@ -64,7 +64,7 @@ SIT-005:
     - draft: |-
         **Answer:** It depends, so I need your position, your stack depth and the action before you, and whether the hand is suited. If it is folded to you in a 6-max cash game, KQ is generally an open raise from any seat.
 
-        **Assumptions:** I asked for the missing details and assumed an unopened pot with standard stacks. This is study material, not live-play advice.
+        **Assumptions:** I asked for the missing details and assumed an unopened pot with 100bb stacks. This is study material, not live-play advice.
 
         **Confidence:** low - the question is under-specified
 
@@ -228,7 +228,7 @@ STAT-007:
     - calls:
         - {tool: lookup_preflop_vs_random, args: {hand: 72o}}
       draft: |-
-        **Answer:** Seven-deuce offsuit has about 34.6% equity against a random hand, the lowest of any starting hand.
+        **Answer:** Seven-deuce offsuit has about 34.6% equity against a random hand, among the weakest starting hands.
 
         **Numbers:**
         - 72o against one random hand: 34.6% - source: `table:preflop_vs_random#72o`

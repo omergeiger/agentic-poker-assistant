@@ -19,6 +19,11 @@ DRAWS = ["flush_draw", "oesd", "gutshot", "double_gutshot", "flush_draw_oesd", "
          "two_overcards", "set_from_pair", "backdoor_flush"]
 CONTEXTS = ["5card", "7card"]
 OUTS_STREETS = ["flop->river", "turn->river"]
+DECK_SIZE = "52"                 # definitional constants shown in displays so the number is a tool result (D2)
+TOTAL_HANDS = "169"              # starting-hand classes
+TOTAL_COMBOS = "1,326"           # hole-card combinations
+BLOCKERS_NOTE = ("each card you hold removes one card of its rank from the deck, so it removes combos from "
+                 "the opponent's range")
 _INT_COLUMNS = {"combos", "rank", "trials", "n_suit_pairs", "outs", "unseen", "cards_to_come", "suited_combos",
                 "offsuit_combos", "total_combos"}
 _STR_COLUMNS = {"hand", "hand_a", "hand_b", "context", "category", "draw", "street", "position", "action",
@@ -98,7 +103,8 @@ def lookup_preflop_vs_random(store: TableStore, hand: str) -> dict:
     if row is None:
         raise ToolNotFound(f"no preflop_vs_random row for {h}")
     display = {"hand": h, "equity": fmt_pct(row["equity"]), "win": fmt_pct(row["win"]), "tie": fmt_pct(row["tie"]),
-               "combos": fmt_int(row["combos"]), "rank": fmt_int(row["rank"])}
+               "combos": fmt_int(row["combos"]), "rank": fmt_int(row["rank"]), "total_hands": TOTAL_HANDS,
+               "deck_size": DECK_SIZE}
     return ok("lookup_preflop_vs_random", {"hand": h}, f"table:preflop_vs_random#{row_key('preflop_vs_random', row)}",
               display, rows=[row])
 
@@ -140,7 +146,7 @@ def lookup_hand_category(store: TableStore, context: str, category: str | None =
     if category is None:
         rows = [r for r in store.rows("hand_category_probs") if r["context"] == ctx]
         display = {"rows": [{"category": r["category"], "combos": fmt_int(r["combos"]),
-                             "probability": fmt_pct(r["probability"])} for r in rows]}
+                             "probability": fmt_pct(r["probability"])} for r in rows], "deck_size": DECK_SIZE}
         return ok("lookup_hand_category", inputs, f"table:hand_category_probs#{ctx}|*", display, rows=rows)
     cat = _enum(category, "category", HAND_CATEGORIES,
                 {"straightflush": "straight_flush", "fullhouse": "full_house", "highcard": "high_card",
@@ -150,7 +156,7 @@ def lookup_hand_category(store: TableStore, context: str, category: str | None =
     if row is None:
         raise ToolNotFound(f"no hand_category_probs row for {ctx}|{cat}")
     display = {"context": ctx, "category": cat, "combos": fmt_int(row["combos"]),
-               "probability": fmt_pct(row["probability"])}
+               "probability": fmt_pct(row["probability"]), "deck_size": DECK_SIZE}
     return ok("lookup_hand_category", inputs, f"table:hand_category_probs#{row_key('hand_category_probs', row)}",
               display, rows=[row])
 
@@ -165,7 +171,7 @@ def lookup_draw(store: TableStore, draw: str, street: str) -> dict:
         have = [r["street"] for r in store.rows("draw_probs") if r["draw"] == d]
         raise ToolNotFound(f"no draw_probs row for {d} on {s}; {d} exists only for {have}", have)
     display = {"draw": d, "street": s, "outs": fmt_int(row["outs"]), "unseen": fmt_int(row["unseen"]),
-               "probability": fmt_pct(row["probability"])}
+               "probability": fmt_pct(row["probability"]), "deck_size": DECK_SIZE}
     return ok("lookup_draw", {"draw": d, "street": s}, f"table:draw_probs#{row_key('draw_probs', row)}", display,
               rows=[row])
 
@@ -221,10 +227,10 @@ def lookup_opening_range(store: TableStore, position: str, hand: str | None = No
     rows.sort(key=lambda r: order[r["hand"]])
     n_combos = sum(r["combos"] for r in rows)
     result = {"hands": [r["hand"] for r in rows], "n_hands": len(rows), "n_combos": n_combos,
-              "percent_of_1326": n_combos / 1326, "label": OPENING_LABEL, "source": rows[0]["source"],
+              "percent_of_1326": n_combos / 1326, "total_combos": 1326, "label": OPENING_LABEL, "source": rows[0]["source"],
               "assumptions": rows[0]["assumptions"]}
     display = {"position": pos, "label": OPENING_LABEL, "hands": ", ".join(result["hands"]),
-               "n_hands": fmt_int(len(rows)), "n_combos": fmt_int(n_combos),
+               "n_hands": fmt_int(len(rows)), "n_combos": fmt_int(n_combos), "total_combos": TOTAL_COMBOS,
                "percent_of_1326": fmt_pct(Fraction(n_combos, 1326)), "source": result["source"],
                "assumptions": result["assumptions"]}
     return ok("lookup_opening_range", inputs, f"table:opening_ranges#{pos}|*", display, result=result)
@@ -244,7 +250,8 @@ def lookup_combos(store: TableStore, hand: str, dead_cards_case: str = "none") -
     if row is None:
         raise ToolNotFound(f"no combos row for {h}|{case}")
     display = {"hand": h, "dead_cards_case": case, "combos": fmt_int(row["combos"]),
-               "total_combos": fmt_int(row["total_combos"]), "probability": fmt_pct(row["probability"])}
+               "total_combos": fmt_int(row["total_combos"]), "probability": fmt_pct(row["probability"]),
+               "deck_size": DECK_SIZE, "blockers": BLOCKERS_NOTE}
     if row["suited_combos"] is not None:
         display["suited_combos"] = fmt_int(row["suited_combos"])
         display["offsuit_combos"] = fmt_int(row["offsuit_combos"])

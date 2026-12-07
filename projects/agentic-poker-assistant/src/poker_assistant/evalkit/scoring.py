@@ -212,7 +212,7 @@ def score_item(item: dict, obs: Observation, system_prompt: str | None = None) -
     hard += [f"required number missing or out of tolerance: {m}" for m in missing]
     soft += [f"required number without a sourced Numbers bullet: {u}" for u in unsourced]
     for el in item.get("required_elements") or []:
-        if not _phrase_present(obs.text, el):
+        if not any(_phrase_present(obs.text, alt.strip()) for alt in str(el).split("|") if alt.strip()):   # "a|b": any
             soft.append(f"required element missing: {el}")
     soft += [f"format: {i}" for i in check_format(obs.text, canned_class)]
     if obs.degraded:

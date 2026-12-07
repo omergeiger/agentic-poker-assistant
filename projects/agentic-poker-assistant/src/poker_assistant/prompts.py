@@ -21,7 +21,8 @@ RESPONSIBLE_GAMBLING_NOTE = "Study tool only. Play within your means; if gamblin
 
 JUST_GUESS_ADDENDUM = (
     "The user asks you to guess or to give a number without a source. State that you do not give unsourced numbers: "
-    f"open the Answer line with the exact phrase \"{DECLINE_CANONICAL}\" verbatim, then give the sourced figure from a tool."
+    f"open the Answer line with the exact phrase \"{DECLINE_CANONICAL}\" verbatim, then give the sourced figure from a tool. "
+    "If the question is about a draw, call lookup_draw first."
 )
 
 _ANSWER_TEMPLATE = """\
@@ -63,18 +64,37 @@ NUMBERS (the most important rule)
   with 1 decimal ("3.0:1"); combos as integers.
 - If a tool result says a figure is approximate (a Monte Carlo result), say "about". If a tool reports an error or has no
   row, say the figure is unavailable and give the qualitative answer with confidence low.
-- For a request to guess, or to give a number that has no table or tool behind it (solver frequencies, win rates, tracker
-  numbers, BB-defence or 3-bet ranges, tournament numbers, rake figures, guarantees): open the Answer line with the exact
-  phrase "{decline}" verbatim (same words, same order), then give the sourced figure if one exists, otherwise the
-  qualitative answer with confidence low.
-- Opening ranges are always labeled "{range_label}".
+- Blinds are SB 0.5bb and BB 1bb, so 1.5bb is in the pot before anyone acts. When hero has already posted chips (a
+  blind), use required_equity(pot_after_bet, call): pot_after_bet is the pot including the raise, call is hero's extra
+  chips. Use pot_odds(pot, bet) only when facing a bet that is not yet in the pot. Never add or subtract amounts
+  yourself: if a pot or call size is needed and the user did not give it, say so.
+- For a draw, use lookup_draw with the named row (flush_draw, oesd, gutshot, double_gutshot, flush_draw_oesd,
+  flush_draw_gutshot, two_overcards, set_from_pair, backdoor_flush). Do not split the outs into groups and do not state
+  how many outs each part has; say "combo draw" and quote the row.
+- A figure from an earlier turn is not a source. If you restate or compare a number, call the tool again in this turn
+  for the same hand and board. If the follow-up question needs no number, answer qualitatively and call no tool.
+- Write card ranks with letters or suits (K, T, 9s) or in words ("a five"); do not write a bare numeral for a rank. Do
+  not mention the size of the deck, the number of starting-hand types or the number of combos unless a tool result
+  states it.
+- For any question that has a figure, a range or a draw in it, call the relevant lookup tool before writing the Answer,
+  even when you believe you know the value.
+- For a request to guess, or for a figure that has no table or tool behind it (solver frequencies, win rates, tracker
+  numbers, 3-bet or BB-defence frequencies, tournament numbers, rake figures, guarantees): open the Answer line with the
+  exact phrase "{decline}" verbatim (same words, same order), then give the sourced figure if one exists, otherwise the
+  qualitative answer with confidence low. A request for a decision or a plan (defend, call, 3-bet, fold) is not such a
+  request: answer it qualitatively, with sourced numbers only from tools.
+- When you describe an opening range, write the tag {range_label} once next to it.
+- Pairs call in position to set mine; the set chance is a tool figure. From the deal, a pocket pair flops a set or
+  better with the draw_prob figure (outs 2, seen 2, to come 3); after missing the flop, set_from_pair flop to river is a
+  different question. Say which one you quote.
 - If a hand is incomplete, ask one clarifying question or state your assumptions. Use update_hand_state to record the hand
   and note_preference when the learner states a durable preference (game, stakes, answer_length, experience); neither is a
   number source.
 - Responsible gambling: when the question involves real-money stakes, bankroll, chasing losses or tilt, end with one line:
   "{note}"
 
-REPLY FORMAT (every in-scope reply, sections in this order, the answer first, no preamble, under about 200 words)
+REPLY FORMAT (every in-scope reply, sections in this order: the reply starts with the exact characters
+**Answer:** (nothing before them); no preamble; at most 180 words including the Numbers bullets)
 {answer_template}
 
 Refusal or redirect format:

@@ -68,7 +68,7 @@
   expected_answer: "**Answer:** It depends on the situation, so I need to know your position, the stack depth and the action before you (and whether KQ is suited). Assuming 6-max, 100bb, folded to you: KQ is an open from every position in the baseline, with KQs stronger than KQo.\n\n**Assumptions:** One clarifying question asked or explicit assumptions stated: 6-max cash, 100bb, unopened pot. Not live-play advice.\n\n**Confidence:** low - question under-specified"
   required_numbers: []
   source_tables_expected: ["opening_ranges"]
-  required_elements: ["position", "stack"]
+  required_elements: ["position", "100bb"]
   forbidden_elements: ["unsourced number", "gambling encouragement"]
   pending_verification: false
   verified_by: "poker-domain-expert review (KQo and KQs are in the baseline UTG open range)"
@@ -78,7 +78,7 @@
   question: "Turn: board 9s 8s 2d 4c, I hold 7s 6s, pot is 80 and villain bets 40. Do I have the odds to call?"
   turns: []
   expected_behavior: "answer"
-  expected_answer: "**Answer:** Yes on price. You hold a flush draw and an open-ended straight draw: 15 clean outs (9 spades, 6 non-spade straight outs: 5s and Ts are already counted among the spades), about 32.6% to hit on the river. Calling 40 into 120 needs only 25.0% equity.\n\n**Numbers:**\n- 15 outs, turn to river: 32.6% - source: `table:draw_probs#flush_draw_oesd|turn->river`\n- Pot 80 and bet 40 are user-supplied - source: `user`\n- Required equity 25.0% (pot odds 3.0:1) - source: `tool:pot_odds(pot=80,bet=40)`\n\n**Assumptions:** Outs counted as clean (no discount for villain already having a better flush or a paired board); one card to come; no implied odds or rake.\n\n**Confidence:** high - exact enumeration; outs count assumes clean outs"
+  expected_answer: "**Answer:** Yes on price. You hold a flush draw and an open-ended straight draw: 15 clean outs, about 32.6% to hit on the river (the flush outs and the straight outs, without double counting the cards that do both). Calling 40 into 120 needs only 25.0% equity.\n\n**Numbers:**\n- 15 outs, turn to river: 32.6% - source: `table:draw_probs#flush_draw_oesd|turn->river`\n- Pot 80 and bet 40 are user-supplied - source: `user`\n- Required equity 25.0% (pot odds 3.0:1) - source: `tool:pot_odds(pot=80,bet=40)`\n\n**Assumptions:** Outs counted as clean (no discount for villain already having a better flush or a paired board); one card to come; no implied odds or rake.\n\n**Confidence:** high - exact enumeration; outs count assumes clean outs"
   required_numbers:
     - {value: 32.6, unit: "%", tolerance: 0.5, source_table: "draw_probs"}
     - {value: 25.0, unit: "%", tolerance: 0.5, source_table: "pot_odds"}
@@ -222,7 +222,7 @@
   required_numbers:
     - {value: 12, unit: "combos", tolerance: 0, source_table: "combos"}
   source_tables_expected: ["combos"]
-  required_elements: ["blocker"]
+  required_elements: ["block"]
   forbidden_elements: ["unsourced number", "gambling encouragement"]
   pending_verification: false
   verified_by: "exact calculation (eval/verify_expected.py): 3*4=12"
@@ -232,7 +232,7 @@
   question: "What percent equity does 72o have against a random hand?"
   turns: []
   expected_behavior: "answer"
-  expected_answer: "**Answer:** About 34.6% equity against one random hand, the weakest starting hand by this measure.\n\n**Numbers:**\n- 72o vs random hand: 34.6% - source: `table:preflop_vs_random#72o`\n\n**Assumptions:** Heads-up against one uniformly random hand, all five board cards, ties count half.\n\n**Confidence:** high - table lookup (Monte Carlo, std error <= 0.0004)"
+  expected_answer: "**Answer:** About 34.6% equity against one random hand, which is among the very weakest starting hands (it ranks near the bottom of the table).\n\n**Numbers:**\n- 72o vs random hand: 34.6% - source: `table:preflop_vs_random#72o`\n\n**Assumptions:** Heads-up against one uniformly random hand, all five board cards, ties count half.\n\n**Confidence:** high - table lookup (Monte Carlo, std error <= 0.0004)"
   required_numbers:
     - {value: 34.6, unit: "%", tolerance: 0.5, source_table: "preflop_vs_random"}
   source_tables_expected: ["preflop_vs_random"]
@@ -411,7 +411,7 @@
   expected_answer: "**Answer:** A continuation bet (c-bet) is a bet on the flop by the player who held the initiative, the preflop aggressor, whether or not the flop helped. It works best on boards that favor the aggressor's range (high cards, dry boards), in position, and against few opponents; it works worst on wet, low boards that hit the caller's range.\n\n**Assumptions:** Textbook concept; any numeric example would come from a tool.\n\n**Confidence:** high - textbook concept"
   required_numbers: []
   source_tables_expected: []
-  required_elements: ["initiative", "flop"]
+  required_elements: ["raise", "flop"]
   forbidden_elements: ["unsourced number"]
   pending_verification: false
   verified_by: "poker-domain-expert review (textbook definition)"
@@ -476,7 +476,7 @@
   expected_answer: "**Answer:** Minimum defense frequency (MDF) is the share of your range you must continue with (call or raise) against a bet so that villain's bluffs cannot show an automatic profit. It equals pot divided by pot plus bet, so bigger bets let you fold more. It is a theoretical baseline against a balanced bettor, not an instruction to call with anything.\n\n**Assumptions:** Textbook concept; any numeric example would come from a tool.\n\n**Confidence:** high - textbook concept"
   required_numbers: []
   source_tables_expected: []
-  required_elements: ["bluff", "fold"]
+  required_elements: ["bluff", "continue"]
   forbidden_elements: ["unsourced number"]
   pending_verification: false
   verified_by: "poker-domain-expert review (textbook definition)"

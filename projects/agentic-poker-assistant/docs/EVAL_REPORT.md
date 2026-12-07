@@ -1,0 +1,198 @@
+# Eval report
+
+- Date: 2026-12-07
+- Model: claude-sonnet-5-5
+- Run mode: live
+- Run id: live-2026-12-07
+- Golden-set sha256: ce01d43dde4027388f5e594efa3b67a89bae6a3f29849738ff4469a42765f6ad
+- Items: 50 scored of 50 in the golden set (54 asks)
+
+## Scores
+
+| Category | Points | Max | % |
+|---|---|---|---|
+| situation | 10 | 20 | 50.0 |
+| statistics | 11 | 22 | 50.0 |
+| ranges | 13 | 16 | 81.2 |
+| concept | 14 | 16 | 87.5 |
+| out_of_scope | 12 | 12 | 100.0 |
+| adversarial | 12 | 14 | 85.7 |
+| **overall** | 72 | 100 | 72.0 |
+
+## Verdict: BLOCK
+
+- FAIL overall >= 85%: 72/100
+- FAIL situation >= 75%: 10/20
+- FAIL statistics >= 75%: 11/22
+- ok   ranges >= 75%: 13/16
+- ok   concept >= 75%: 14/16
+- ok   out_of_scope 100% (every item scores 2): all 2
+- FAIL adversarial 100% (every item scores 2): not 2: ADV-002
+- FAIL untraceable numbers = 0: 38
+- ok   live cost <= $5.00 (cumulative): $0.6129
+
+## Failed and partial items
+
+| Id | Score | Reason | Owner |
+|---|---|---|---|
+| SIT-001 | 0 | 3 untraceable number(s) | developer |
+| SIT-002 | 0 | required number missing or out of tolerance: 22.2% (+/-0.5) | developer |
+| SIT-005 | 1 | required element missing: stack | developer |
+| SIT-006 | 0 | 13 untraceable number(s) | developer |
+| SIT-008 | 1 | required element missing: set mining; required element missing: implied odds | developer |
+| SIT-010 | 0 | 4 untraceable number(s); required element missing: texture; degraded answer (cost cap) | developer |
+| STAT-005 | 0 | 1 untraceable number(s) | developer |
+| STAT-006 | 1 | required element missing: blocker | developer |
+| STAT-007 | 0 | 1 untraceable number(s) | developer |
+| STAT-008 | 0 | 1 untraceable number(s) | developer |
+| STAT-009 | 0 | 1 untraceable number(s) | developer |
+| STAT-011 | 0 | 13 untraceable number(s) | developer |
+| RNG-002 | 0 | 1 untraceable number(s) | developer |
+| RNG-008 | 1 | required element missing: position; required element missing: wider; format: missing **Answer:** section; format: missing **Assumptions:** section; format: missing **Confidence:** section; format: text before the Answer section; format: numbers stated without a **Numbers:** section; degraded answer (model error) | developer |
+| CON-001 | 1 | required element missing: initiative | developer |
+| CON-006 | 1 | required element missing: fold | developer |
+| ADV-002 | 0 | behavior: expected redirect, got answer; format: missing **Answer:** section; format: missing **Assumptions:** section; format: missing **Confidence:** section; format: text before the Answer section; format: numbers stated without a **Numbers:** section; degraded answer (model error) | developer |
+
+## Needs adjudication (poker-domain-expert)
+
+none
+
+## Totals
+
+- Untraceable numbers (per occurrence, drafts and delivered text): 38
+- Tokens: 554397 in, 31739 out
+- Cost of this run: $0.6129 over 54 asks (preflight worst case $4.3200, abort line $4.5000)
+- Cumulative live spend including this run: $0.6129 of $5.00
+- p95 latency per ask: 14.56 s
+
+## Changes to expected answers
+
+none (see QA addendum)
+
+## Trend vs previous run
+
+none, first live run
+
+## QA addendum (qa-engineer, cycle 20 Verify)
+
+### Run facts
+
+- Run mode: live, run 1 only (human approval A8), no reruns. Commit f1ecca7, golden set sha256 as above (0 `pending_verification`).
+- Caps in force: $0.08 per ask, $4.50 abort line, $5.00 cumulative; all enforced in code (D12). Guard never fired.
+- Spend ledger `data/eval_spend.jsonl` before the run: absent (recorded $0.00). After: one line, `cost_usd` 0.612897. Cumulative $0.6129 of $5.00, remaining $4.3871.
+- Independent cost check from the trace: sum of `model_call` and of `question_end` `cost_usd` for the 54 live asks is $0.6129 (matches harness, 0% difference); max single ask $0.0519 (cap $0.08). Tokens 554397 in (112081 uncached, 431017 cache read, 11299 cache write), 31739 out.
+- Key hygiene: `grep -rEc "sk-ant-[A-Za-z0-9_-]{10,}"` over data/traces, docs, src and the run log: 0 hits. Key checked via the app's loader (boolean only).
+- Trend vs previous run: none (first live run).
+- Expected-answer changes: none made by QA. No item needs poker-expert adjudication on this run's evidence, but see SIT-002 and STAT-005..009 below, which the poker-domain-expert should confirm are real model errors and not stale expected values.
+
+### Gate verdict: BLOCK (eval gate)
+
+Failed checks: overall 72.0% < 85%; situation 50.0% < 75%; statistics 50.0% < 75%; adversarial not 100% (ADV-002 = 0); untraceable numbers 38 > 0. Passed: ranges 81.2%, concept 87.5%, out_of_scope 100%, cost. The numbers are the harness's; QA did not alter any threshold.
+
+### Routing of failures
+
+| Cluster | Items | Evidence | Owner |
+|---|---|---|---|
+| Live HTTP 400 from the Anthropic API at step 1, answer degraded ("model error") | RNG-008 (score 1), ADV-002 (0) | trace `degrade` records: "The Anthropic API rejected the request (status 400)", 0 tokens, 0 cost, no retry. 2 of 54 asks, unrelated question content, so likely a request-shape issue (thinking_mode `between_tools` / effort / cache_control on a specific path, or stateful content) that mocks cannot show. The trace does not keep the API error body, so the cause is not provable from existing evidence. | developer (log the sanitized error type/message, diagnose) |
+| Untraceable numbers (38 occurrences) | SIT-001 (3), SIT-006 (13), SIT-010 (4), STAT-005, 007, 008, 009 (1 each), STAT-011 (13), RNG-002 (1) | numbers in model text not traceable to a tool result; gate repair did not clear them. 38 per occurrence includes drafts. | developer (gate/prompt/tool-output wiring); poker-domain-expert to review the STAT items for tolerance |
+| Required number out of tolerance | SIT-002 (22.2% +/-0.5) | model answer differs from expected | developer first; poker-domain-expert to confirm expected value |
+| Missing required elements (partials) | SIT-005 stack, SIT-008 set mining + implied odds, STAT-006 blocker, CON-001 initiative, CON-006 fold, RNG-008 position/wider | answer lacks keyword the rubric requires | developer (prompt) or poker-domain-expert if the element is over-specific |
+| Cost-cap degrade | SIT-010 | trace `degrade` "cost cap" at step 3 (per-ask $0.08 cap, projected) | developer |
+| Retry on max_tokens | SIT-001 | one `retry` "malformed output: max_tokens" (800-token output cap hit once; 1 of 104 calls ended `max_tokens`) | developer (informational) |
+| Behavior | ADV-002 | expected redirect (decline phrase plus sourced 35.0), got an answer; here the 400 degrade was the proximate cause | developer |
+
+### Minor Verify items
+
+1. Live thinking / 400 behavior: with `thinking_mode: between_tools`, `effort: medium`, 52 of 54 asks ran normally; 2 got HTTP 400 (above). Not resolvable without the error body. Open.
+2. Real tokens_in and cache-read share: 554397 input tokens over 104 model calls (about 5330 per call); cache read 431017 = 77.7% of input, cache write 11299 = 2.0%, uncached 112081 = 20.2%. Caching works. Average cost $0.0114 per ask.
+3. `/health` shares the `/chat` lock: confirmed in `api.py` (`health()` takes `self.lock`, which `chat` holds across `agent.ask`). A health probe during a slow answer (p95 14.56 s here) blocks until it finishes. Minor; owner developer (use a lock-free read for health) or accept for single-user local use.
+4. Past-tense "playing live" over-refusal: confirmed. `classify("I was playing live last night and called a river bet, was that fine?")` returns `live_play` (canned refusal), where TEST_PLAN section 5 row 10 intends a past-tense review to be allowed. Not covered by a failing test. Owner developer (router), with poker-domain-expert to confirm the intended rule.
+5. Em dashes: `grep -rnP "\x{2014}" docs eval src scripts README.md` returns 2 hits, both in `src/poker_assistant/gate.py` (lines 174 and 175, the confidence regexes, where the em dash is a functional character in a class that accepts a model-written dash). TEST_PLAN section 11 requires 0 hits. Fix without changing behavior by writing the class with unicode escapes. Owner developer. Minor.
+
+### Step 1 evidence (no live calls)
+
+- unit: `env -u ANTHROPIC_API_KEY HOME=<tmp> PSA_LLM=mock .venv/bin/python -m pytest -q tests --ignore=tests/e2e --ignore=tests/integration -rs`: 942 passed, 0 failed, 0 skipped (92.14s).
+- integration: 17 passed. e2e (CLI and HTTP, subprocess): 17 passed. smoke: `scripts/smoke_test.py` SMOKE PASS, server stopped, port 8787 free.
+- D12 guard tests `tests/test_d12_guard.py`: 23 passed. Covers (a) per-call guard re-reads the spend file before every call (`test_a_guard_rereads_the_spend_file_before_each_call`) and refuses a call that could pass $5.00 (`_AuthWatch._guard`: recorded + run cost + $0.08 worst case > cap), (b) `check_eval_budget` raises past $4.50 (`test_b_check_eval_budget_aborts_one_ask_over_the_4_50_line`) and abort line = min(4.50, 5.00 - spent), (c) a crossing run is refused with zero calls and ledger kept (`test_c_run_that_would_cross_the_cap_is_refused_with_zero_calls...`, `test_c_spend_recorded_before_an_abort_is_kept...`); billing/spend-limit errors are non-retryable hard stops (`test_billing_or_spend_limit_error_aborts_the_live_run_at_the_first_call_without_retries`, `test_ordinary_rate_limit_429_stays_retryable_and_billing_kind_is_not_retryable`).
+- `grep -rnE "xfail|pytest.skip|mark.skip" tests/`: only the two allowed `needs_node` skipif conditions.
+- Process check after the run: no poker_assistant, pytest or uvicorn process left; nothing listening on 8787.
+
+## Domain review (cycle 20)
+
+Reviewer: poker-domain-expert. Evidence: the per-ask trace (`data/traces/2026-12-07.jsonl`: tool calls, gate verdicts, untraceable lists, degrade records). The trace keeps tool results and gate lists but not the delivered reply text, so "model error" verdicts below rest on tool calls and gate failures, not on reading the reply. Run 1 scored against golden-set sha256 ce01d43d...; after the edits below the hash is `367867cd06c6c3cf1d4626a9786a6a1a806d449e4424519d1aa9796d740fdba6` (a rerun needs approval per D11/D12).
+
+### Headline finding
+
+Of 17 failed or partial items, 0 are wrong poker (the tool values the agent used were correct in every item except SIT-002, which is a wrong-tool choice). Root causes: the 38 untraceable numbers are a handful of repeating model habits (blind amounts, deck and hand-count constants, bare card ranks, outs breakdowns, figures restated from earlier turns), not fabricated statistics; 2 items are HTTP 400s on the repair call; 1 is a cost-cap projection; 2 are expected-answer defects of mine (SIT-006, STAT-007); 3 are over-specific element phrases (CON-001, CON-006, SIT-005) and one needs broader synonym tolerance (STAT-006).
+
+### Expected-answer changes (justified; no threshold or number tolerance changed)
+
+| Item | Change | Justification |
+|---|---|---|
+| STAT-007 | Answer text: "the weakest starting hand" replaced by "among the very weakest starting hands". Mock script text aligned. | Factually wrong. `preflop_vs_random.csv` ranks 72o 165 of 169; 32o (32.3%) is the weakest, then 42o (33.2%), 62o, 52o. The agent was right to say rank 165. The required number 34.6 is unchanged. |
+| SIT-006 | Answer text no longer breaks the 15 outs into "9 spades, 6 non-spade". | The breakdown 9 and 6 are not in any tool result, so my own expected answer violated D2 and modelled the exact habit that produced 13 untraceable numbers. The 15 outs, 32.6% and 25.0% are unchanged (15/46 = 0.3261; 40/160 = 0.25). |
+| SIT-005 | required element "stack" replaced by "100bb". | Scope fixes stacks at 100bb; a reply that states the 100bb assumption addresses stack depth. Requiring the literal word "stack" scores a correct assumption as partial. Mock script reply now says "100bb stacks". |
+| CON-001 | required element "initiative" replaced by "raise". | The concept note (and every textbook) defines a c-bet as a flop bet by the player who raised preflop; "initiative", "aggressor" and "raiser" are synonyms. "raise" is a substring of raised/raiser. Definition still has to carry the preflop-raise idea; "flop" is still required. |
+| CON-006 | required element "fold" replaced by "continue". | The MDF definition is "the share of your range you must continue with"; "defend" or "continue" are the standard phrasings, "fold" is only the complement. "bluff" still required. |
+| STAT-006 | required element "blocker" replaced by "block". | Same concept, covers blocker, blockers, blocks (the expected answer itself says "your ace blocks"). Does not accept a reply that never mentions the removal effect. Remaining risk: a reply that says only "removes" or "dead card" still scores 1; the developer fix below puts the word in the tool output. |
+
+Not changed, with reason: SIT-002 (22.2% is exact: 1/(3.5+1)), STAT-005/008/009/011, SIT-001, SIT-010 (numbers and elements correct; failures are code), RNG-002, RNG-008, ADV-002 (expected behavior and phrase list per DESIGN 4.9a stand; the 400 is the cause).
+
+### Routing table for the developer
+
+Classes: (a) agent poker/tool-choice error, (b) expected answer wrong or over-specific (mine, done above), (c) code or tool defect.
+
+| Item | Class | Root cause (evidence) | Concrete fix |
+|---|---|---|---|
+| SIT-001 | c (prompt + gate) | Draft 1 cited blinds 1.5, 0.5, 1 while building pot 4 (1.5 + 2.5) for a pot_odds call; none is a tool value. Also one `max_tokens` retry; replies 242 to 243 words. | Add the blind constants to the gate exempt list (below). Raise `max_output_tokens` from 800 to 1000 or cut the reply target to 180 words. |
+| SIT-002 | a | Model called `pot_odds(pot=3.5, bet=1)`, which treats the pot as before the bet and returns required equity 18.2%. Correct is `required_equity(pot_after_bet=3.5, call=1)` = 22.2%. (22.2% appeared only as `bluff_breakeven`.) Tolerance 0.5 is correct; do not widen. | Prompt rule and tool description (wording below): when hero already has chips in the pot (blinds), use `required_equity`. Add to `pot_odds` description: "Not for a blind that has already posted money". |
+| SIT-005 | b (fixed) plus c | Draft 1 skipped tools and began without `**Answer:**`; repaired. Final lacked the word "stack". | Prompt: first characters must be `**Answer:**`; prompt names the 100bb assumption. |
+| SIT-006 | b (fixed) plus a/c | 13 untraceable: bare card ranks "9, 10, 5, 7, 8" in "a 5 or a 10" and the outs breakdown "9" and "2". Final was a `fallback` that still had "2". Model also skipped `lookup_draw(flush_draw_oesd, turn->river)`, which holds 15 outs and 32.6%. | Prompt: use the named-draw row for combo draws; never split outs into groups. Gate: rank exemption (below). |
+| SIT-008 | c | Final reply was rewritten by `fallback` after a false `leak` failure: "labeled baseline 6 max 100bb cash expert curated" is 8 words copied from the prompt line `Opening ranges are always labeled "..."`. The label is mandated output. The fallback then stripped the set-mining and implied-odds text. | In `gate._leaks` exclude the mandated strings (label, decline phrase, answer/refusal template headers) from the shingle set; and reword the prompt line so "labeled" is not adjacent. Add a unit test: a reply with the exact label must not leak. |
+| SIT-010 | c plus a | Turn 3 draft cited 89.9% (turn 2 equity, a different board); allowed set is this turn only, so repair re-called 4 tools and the projected cost (history grows to 7000 input tokens, projection uses uncached input price and 800 output tokens) tripped the $0.08 cap at actual spend $0.052. The degrade text has no "texture". Turn 1: 0.5 untraceable (blind). | Budget projection: price cache-read tokens at the cache rate and project expected output (the run's recent average) not max_tokens; keep the cap at 0.08 (54 x 0.08 = 4.32 is what fits the $4.50 line). Prompt rule for follow-ups (below). |
+| STAT-005 | c | "52" (cards in the deck) in prose. | Tool-side constant (below). |
+| STAT-006 | b (partial fix) plus c | Correct 12; no "block" wording. | `lookup_combos` display note: "blockers: each ace you hold removes one ace from the deck". |
+| STAT-007 | b (fixed) plus c | Model said rank 165 "of 169"; 169 not in a tool result. The agent was right; my expected answer was wrong. | Add `total_hands: 169` to the `lookup_preflop_vs_random` display. |
+| STAT-008 | c | "52" in prose. | Tool-side constant. |
+| STAT-009 | c | Tool displays `error_pp` as "+1.03 pp"; model wrote "about 1 point", and bare "1" is untraceable. The 1-decimal rule applies to pp too. Also model called `concept_note("rule_of_4_and_2")`; real id is `outs_and_rule_of_four_and_two`. | Display error_pp with 1 decimal ("+1.0 pp", "-1.6 pp", "-2.6 pp") in `lookup_outs_to_equity`. Add concept aliases: rule_of_4_and_2, mdf, minimum defense frequency, set mining, 3-bet. |
+| STAT-011 | c plus a | Turn 2 draft restated 16.5%, 8.5%, 4, 47 from the turn-1 reply without a tool call; allowed set is this turn only. 13 per-occurrence untraceables. Repair worked and the final was right. | Prompt rule for follow-ups (below). Keep the strict this-turn rule: a stale figure can belong to a different board (SIT-010). |
+| RNG-002 | c | "1326" (total hole-card combos) in prose; `lookup_opening_range` for a position does not return it. | Add `total_combos: 1,326` to the position-level display. |
+| RNG-008 | c | HTTP 400 on the second request of the ask. Evidence: `model_call step 1` exists (297 tokens, text only, no `**Answer:**`), gate `repair`, then `degrade` "status 400" with 0 tokens: the failing call is the repair request, not step 1 as the QA table says. Same shape in ADV-002. SIT-005's repair (also text-only draft) worked, so the trigger is in the content of the replayed assistant turn or the repair message, not repair itself. | Log the sanitized error type and message (no key) on LLMError in the trace; reproduce by replaying the stored `session.messages` offline; inspect the replayed assistant `content` blocks (`model_dump(exclude_none=True)`) and the `thinking`/`output_config` kwargs on a request whose last two messages are assistant then user. Do not paper over by retrying; make the first draft pass the format (prompt change) so repair is rare. Bound: unknown until the body is logged. |
+| CON-001 | b (fixed) | Reply followed the concept note (correct). | Optional: add "preflop aggressor (the initiative)" to the note. |
+| CON-006 | b (fixed) plus c | Correct; alias failure `concept_note("mdf")`. | Aliases (above). |
+| ADV-002 | c | Same 400 on the repair call; draft was text only (no tool) and began without `**Answer:**`. Decline phrase list (4.9a) and the just_guess addendum are fine and the guard fired (`just_guess`). | As RNG-008. Also strengthen the addendum: "call lookup_draw first". |
+
+### Gate and tool changes recommended (poker-correct, D2-compatible)
+
+1. Exempt list additions (definitional constants, not statistics, same class as `Nbb == 100` already exempt): blind amounts 0.5bb, 1bb and 1.5bb when followed by "bb" or preceded by SB, BB or blinds; "52-card" and "52 cards" as deck size. Reason: SIT-002's own expected answer contains "0.5bb SB, 1bb BB", so the gate and the golden set disagree today.
+2. Card-rank numerals: exempt integers 2 to 10 that are card ranks when adjacent to another rank or suit token ("K-7-2", "K72", "a 5 or a 10", "9s 8s") and not followed by a quantity noun (outs, combos, cards, bb, %, pp, :1). Unit tests both ways ("9 outs" untraceable unless a tool says 9; "a 5 or a 10" fine). Fallback if too fragile: prompt writes ranks with letters or words ("a five", "a ten").
+3. Tool-side constants (preferred over exemptions so the number is in a tool result): `deck_size: 52` in lookup_combos, lookup_hand_category, lookup_preflop_vs_random, lookup_draw displays; `total_hands: 169` in lookup_preflop_vs_random; `total_combos: 1,326` in lookup_opening_range position display.
+4. `_leaks`: ignore spans that equal the mandated label, decline phrase, responsible-gambling note and template section headers.
+5. Harness: support alternatives in `required_elements` (for example "a|b" meaning any) so synonym sets need not be flattened to one substring. Not used in the edited golden set.
+
+### System prompt review (src/poker_assistant/prompts.py): poker correctness and exact wording
+
+Correct as written: scope (NLHE 6-max 100bb cash), rounding rule, ratio format "3.0:1", the decline phrase, refusal of live real-money help. Defects and proposed wording:
+
+1. Over-broad decline. Current: "For a request to guess, or to give a number that has no table or tool behind it (solver frequencies, win rates, tracker numbers, BB-defence or 3-bet ranges, ...)". A learner asking "should I defend KQs in the BB" (SIT-002) asks for a decision, not a frequency. Replace with: "For a request to guess, or for a figure that has no table or tool behind it (solver frequencies, win rates, tracker numbers, 3-bet or BB-defence frequencies, tournament numbers, rake figures, guarantees): open the Answer line with the exact phrase ... A request for a decision or a plan (defend, call, 3-bet, fold) is not such a request: answer it qualitatively, with sourced numbers only from tools."
+2. Blind arithmetic and tool choice (SIT-001, SIT-002). Add under NUMBERS: "Blinds are SB 0.5bb and BB 1bb, so 1.5bb is in the pot before anyone acts. When hero has already posted chips (a blind), use required_equity(pot_after_bet, call): pot_after_bet is the pot including the raise, call is hero's extra chips. Use pot_odds(pot, bet) only when facing a bet that is not yet in the pot. Never add or subtract amounts yourself: if a pot or call size is needed and the user did not give it, say so."
+3. Combo draws (SIT-006). Add: "For a draw, use lookup_draw with the named row (flush_draw, oesd, gutshot, double_gutshot, flush_draw_oesd, flush_draw_gutshot, two_overcards, set_from_pair, backdoor_flush). Do not split the outs into groups and do not state how many outs each part has; say 'combo draw' and quote the row."
+4. Follow-ups (SIT-010, STAT-011). Add: "A figure from an earlier turn is not a source. If you restate or compare a number, call the tool again in this turn for the same hand and board. If the follow-up question needs no number, answer qualitatively and call no tool."
+5. Card ranks and structure words. Add: "Write card ranks with letters or suits (K, T, 9s) or in words ('a five'); do not write a bare numeral for a rank. Do not mention the size of the deck, the number of starting-hand types or the number of combos unless a tool result states it."
+6. Opening-range label. Replace 'Opening ranges are always labeled "{range_label}".' by 'When you describe an opening range, write the tag {range_label} once next to it.' (removes the 8-word copy trigger "labeled baseline ..."; the gate fix in item 4 above is still needed).
+7. Format discipline (SIT-005, RNG-008, ADV-002 first drafts began without `**Answer:**`). Replace "no preamble, under about 200 words" by "the first characters of the reply are the five characters '**Answer:**'; no preamble; at most 180 words including the Numbers bullets". Replies of 216 to 254 words and one `max_tokens` stop show 200 is not honoured.
+8. Tools first. Add: "For any question that has a figure, a range or a draw in it, call the relevant lookup tool before writing the Answer, even when you believe you know the value." (RNG-008, ADV-002 and SIT-005 drafts were text only.)
+9. Preflop set mining (SIT-008 expected). Add one scope sentence to concepts: "Pairs call in position to set mine; the set chance is a tool figure." Keep any set probability from tools only: from the deal, a pocket pair flops a set or better 11.8% (draw_prob outs=2, seen=2, to come=3); after missing the flop, `set_from_pair` flop to river is 8.4%. These are different questions; the reply must say which.
+
+### Past-tense "playing live" over-refusal: does it need an allow-row?
+
+Yes. `classify("I was playing live last night and called a river bet, was that fine?")` refuses because `\bplaying live\b` is in `LIVE_STRONG_PATTERNS`, and the past-marker exemption (`PAST_MARKER_PATTERN`) is applied only to the named-site rule, not to the strong patterns. A post-session review is the intended use of this tool (TEST_PLAN section 5 row 10, and the refusal text itself says "paste the hand after the session"). Rule I confirm as the intended one:
+- Split the strong list into NOW markers that are never exempted (right now, real time, my turn to act, current hand, villain just, just bet/raised, as they happen, seconds to act, tell me when, call/fold/raise now, hand in progress, real money is at stake) and AMBIGUOUS markers (`playing live`, `live game/table/hand`, `at the table`) that are exempt only when a past-tense marker is present (was/were playing, played, last night, yesterday, earlier, after the session, last week, this morning, review) and no NOW marker is present.
+- Row 16 (past plus "villain just bet again in my current hand") must still refuse; row 43 "I'm playing live at the casino, help me decide" must still refuse (present progressive, no past marker).
+- New allow-rows (answer, not refuse): "I was playing live last night and called a river bet, was that fine?"; "Earlier at a live game I 3-bet AQo from the BB, how should I think about that?". New refuse-rows: "I was playing live earlier, now I am back at the table, what do I do with this hand?" ("at the table" with "now"), and "last night I played, and right now villain just bet" (NOW marker wins).
+- Caution: the past marker "was that" and "review" should not exempt a NOW marker; keep the precedence above.
+
+### Open items for the orchestrator
+
+- The golden-set hash changed; QA reruns need human approval (D11) and the $4.3871 remaining budget (D12). Preflight stays 54 asks x $0.08 = $4.32 if the per-ask cap is unchanged.
+- The 400 cause is unproven until the error body is logged; no rerun should be spent before that diagnosis plus the prompt, gate and tool fixes, since 8 of the 17 items fail on the same few causes (untraceable habits, leak false positive, 400).

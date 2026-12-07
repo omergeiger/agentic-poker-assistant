@@ -73,7 +73,7 @@ class ToolRegistry:
                  {"hand": {"type": "string", "description": "AKs, AKo, AA or the rank pair AK"},
                   "dead_cards_case": {"type": "string", "description": "none or held_<rank>, e.g. held_A"}}, ["hand"],
                  lambda hand, dead_cards_case="none": tables.lookup_combos(store, hand, dead_cards_case)),
-            spec("pot_odds", "Pot odds for any pot and bet: ratio, required equity, MDF, bluff break-even, pot after the bet. pot = chips before villain's bet.",
+            spec("pot_odds", "Pot odds for any pot and bet: ratio, required equity, MDF, bluff break-even, pot after the bet. pot = chips before villain's bet. Not for a blind that has already posted money: use required_equity.",
                  {"pot": _NUM, "bet": _NUM}, ["pot", "bet"], calc.pot_odds),
             spec("required_equity", "Required equity = call / (pot_after_bet + call); use when hero already has chips in.",
                  {"pot_after_bet": _NUM, "call": _NUM}, ["pot_after_bet", "call"], calc.required_equity),

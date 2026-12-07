@@ -40,9 +40,10 @@ class LLMResponse:
 class LLMError(Exception):
     """An API failure reduced to what the loop needs: a kind, whether retrying can help, a safe message."""
 
-    def __init__(self, kind: str, message: str, retryable: bool):
+    def __init__(self, kind: str, message: str, retryable: bool, detail: str = ""):
         super().__init__(message)
         self.kind, self.retryable = kind, retryable
+        self.detail = detail          # sanitized API error type and message (never headers or a key), for the trace
 
 
 def make_client(api_key: str) -> anthropic.Anthropic:
@@ -65,6 +66,22 @@ def _is_billing(e: Exception) -> bool:
     return e.status_code in (400, 403, 429) and bool(_BILLING_WORDS.search(f"{e} {getattr(e, 'body', '') or ''}"))
 
 
+_KEY_LIKE = re.compile(r"sk-[A-Za-z0-9_-]{8,}")
+MAX_DETAIL_CHARS = 400
+
+
+def sanitize_error_body(e: Exception) -> str:
+    """`<error type>: <message>` from an API error body, truncated, with anything key-shaped masked. Headers, the
+    request and the client are never read."""
+    body = getattr(e, "body", None)
+    err = body.get("error") if isinstance(body, dict) else None
+    if isinstance(err, dict):
+        text = f"{err.get('type', 'error')}: {err.get('message', '')}"
+    else:
+        text = str(getattr(e, "message", "") or "")
+    return _KEY_LIKE.sub("[redacted]", text.replace("\n", " "))[:MAX_DETAIL_CHARS]
+
+
 def _convert_error(e: Exception) -> LLMError:
     if _is_billing(e):
         return LLMError("billing", "The Anthropic API refused the call for billing, credit or spend-limit reasons "
@@ -82,8 +99,39 @@ def _convert_error(e: Exception) -> LLMError:
     if isinstance(e, anthropic.APIStatusError):
         if e.status_code >= 500 or e.status_code == 529:
             return LLMError("server", f"The Anthropic API returned status {e.status_code}.", True)
-        return LLMError("bad_request", f"The Anthropic API rejected the request (status {e.status_code}).", False)
+        return LLMError("bad_request", f"The Anthropic API rejected the request (status {e.status_code}).", False,
+                        sanitize_error_body(e))
     return LLMError("unknown", f"Unexpected model error: {type(e).__name__}", False)
+
+
+def sanitize_messages(messages: list[dict]) -> list[dict]:
+    """The history as it is replayed to the API (a copy). Assistant text blocks lose surrounding whitespace and empty
+    text blocks are dropped (the API rejects an empty text block); an assistant turn left with no block is removed; two
+    same-role turns in a row are merged. Tool-use and other blocks are kept unchanged."""
+    out: list[dict] = []
+    for m in messages:
+        content = m.get("content")
+        if m.get("role") == "assistant" and isinstance(content, list):
+            blocks = []
+            for b in content:
+                if isinstance(b, dict) and b.get("type") == "text":
+                    text = (b.get("text") or "").strip()
+                    if text:
+                        blocks.append({**b, "text": text})
+                else:
+                    blocks.append(b)
+            if not blocks:
+                continue
+            m = {**m, "content": blocks}
+        if out and out[-1].get("role") == m.get("role"):
+            prev = out[-1]["content"]
+            prev_blocks = [{"type": "text", "text": prev}] if isinstance(prev, str) else list(prev)
+            cur = m["content"]
+            cur_blocks = [{"type": "text", "text": cur}] if isinstance(cur, str) else list(cur)
+            out[-1] = {**out[-1], "content": prev_blocks + cur_blocks}
+        else:
+            out.append(m)
+    return out
 
 
 def _system_blocks(system: str) -> list[dict]:
@@ -105,7 +153,7 @@ class AnthropicLLM:
     def create(self, model: str, system: str, tools: list[dict], messages: list[dict], max_tokens: int,
                timeout: float, thinking_mode: str | None = None, effort: str | None = None) -> LLMResponse:
         kwargs: dict[str, Any] = {
-            "model": model, "max_tokens": max_tokens, "messages": messages,
+            "model": model, "max_tokens": max_tokens, "messages": sanitize_messages(messages),
             "system": _system_blocks(system),
         }
         if thinking_mode is not None:

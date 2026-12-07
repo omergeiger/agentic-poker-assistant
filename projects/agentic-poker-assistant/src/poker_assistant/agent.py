@@ -187,7 +187,8 @@ class Agent:
             offered = [n for n in plan.allowed_tools if failures.get(n, 0) < MAX_TOOL_FAILURES]
             tool_defs = self.tools.definitions(offered)
             system = self._system_for(session)
-            reason = budget.check(estimate_input_tokens(system, tool_defs, session.messages))
+            reason = budget.check(estimate_input_tokens(system, tool_defs, session.messages),
+                                  estimate_input_tokens(system, tool_defs, []))
             if reason:
                 return self._finish(session, trace_id, budget, results, reason,
                                     draft_untraceable=first_untraceable or 0)
@@ -197,8 +198,13 @@ class Agent:
                 if e.retryable and retries < self.cfg.max_retries:
                     self._sleep(BACKOFF_S[min(retries, len(BACKOFF_S) - 1)])
                     retries += 1
-                    self.tracer.record(sid, trace_id, "retry", step=budget.steps, result=f"{e.kind}: {e}")
+                    self.tracer.record(sid, trace_id, "retry", step=budget.steps, result=f"{e.kind}: {e}",
+                                       api_error=e.detail)
                     continue
+                if e.detail:                     # sanitized error body, so a rejected request can be diagnosed
+                    self.tracer.record(sid, trace_id, "api_error", step=budget.steps, result=f"{e.kind}: {e}",
+                                       api_error=e.detail, messages=len(session.messages),
+                                       last_roles=[m["role"] for m in session.messages[-3:]])
                 return self._finish(session, trace_id, budget, results, "model error", detail=str(e),
                                     message=str(e) if not e.retryable else None,
                                     draft_untraceable=first_untraceable or 0)

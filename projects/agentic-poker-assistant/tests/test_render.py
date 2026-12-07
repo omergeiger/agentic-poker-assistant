@@ -30,7 +30,8 @@ def test_fmt_ratio_and_int_and_num():
 
 
 def test_fmt_pp_signed():
-    assert fmt_pp(1.03) == "+1.03 pp"
-    assert fmt_pp(-4.7) == "-4.70 pp"
-    assert fmt_pp(-0.255319) == "-0.26 pp"
-    assert fmt_pp(0.0) == "0.00 pp"
+    assert fmt_pp(1.03) == "+1.0 pp"
+    assert fmt_pp(-4.7) == "-4.7 pp"
+    assert fmt_pp(-1.6) == "-1.6 pp"
+    assert fmt_pp(-0.255319) == "-0.3 pp"
+    assert fmt_pp(0.0) == "0.0 pp"
