@@ -100,13 +100,14 @@ def test_a10_corrupt_ledger_refuses_with_zero_calls(tmp_path):
     assert llm.calls == [] and cfg.eval_spend_file.read_bytes() == before
 
 
-def test_a10_real_ledger_copy_allows_run_2_and_is_not_modified(tmp_path):
-    cfg = H.live_cfg(tmp_path)
-    before = REAL_LEDGER.read_bytes()
-    shutil.copy(REAL_LEDGER, cfg.eval_spend_file)
+def test_a10_fixture_ledger_with_pre_run_2_numbers_allows_run_2(tmp_path):
+    """Hermetic: a fixture ledger holding only run 1 (actual 0.466393), never the real spend file."""
+    cfg = ledger_of(tmp_path, 0.466393)
+    before = cfg.eval_spend_file.read_bytes()
     pf = harness.preflight(cfg, 54, live=True)
-    assert pf.remaining_usd == pytest.approx(5.0 - last_run_cost(cfg.eval_spend_file)) and pf.abort_line_usd == pytest.approx(min(4.5, pf.remaining_usd))
-    assert REAL_LEDGER.read_bytes() == before
+    assert pf.remaining_usd == pytest.approx(4.533607) and pf.abort_line_usd == pytest.approx(4.5)
+    assert pf.remaining_usd == pytest.approx(5.0 - last_run_cost(cfg.eval_spend_file))
+    assert cfg.eval_spend_file.read_bytes() == before
 
 
 def test_a10_per_ask_cap_and_total_cap_unchanged():

@@ -170,7 +170,8 @@ def lookup_draw(store: TableStore, draw: str, street: str) -> dict:
     if row is None:
         have = [r["street"] for r in store.rows("draw_probs") if r["draw"] == d]
         raise ToolNotFound(f"no draw_probs row for {d} on {s}; {d} exists only for {have}", have)
-    display = {"draw": d, "street": s, "outs": fmt_int(row["outs"]), "unseen": fmt_int(row["unseen"]),
+    display = {"draw": d, "street": s, "outs": fmt_int(row["outs"]),
+               "outs_label": f"{fmt_int(row['outs'])} outs", "unseen": fmt_int(row["unseen"]),
                "probability": fmt_pct(row["probability"]), "deck_size": DECK_SIZE}
     return ok("lookup_draw", {"draw": d, "street": s}, f"table:draw_probs#{row_key('draw_probs', row)}", display,
               rows=[row])

@@ -22,6 +22,7 @@ def call_ok(tools, name, **args):
 def test_pot_odds_pot_100_bet_50(tools):
     env = call_ok(tools, "pot_odds", pot=100, bet=50)
     assert env["display"] == {"pot": "100", "bet": "50", "pot_odds_ratio": "3.0:1", "required_equity": "25.0%",
+                              "required_equity_label": "required equity 25.0%", "pot_odds_label": "pot odds 3.0:1",
                               "mdf": "66.7%", "bluff_breakeven": "33.3%", "pot_after_bet": "150",
                               "total_pot_after_call": "200", "blinds": {"sb": "0.5bb", "bb": "1bb", "pot_preflop": "1.5bb"}}
     assert env["result"]["pot_after_bet"] == 150 and env["result"]["pot_odds_ratio"] == 3.0

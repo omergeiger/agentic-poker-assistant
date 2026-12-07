@@ -40,7 +40,7 @@ def nums(text):
     "do not write a bare numeral for a rank", "Do not split the outs into groups", "A figure from an earlier turn is not a source",
     "call the tool again in this turn", "call the relevant lookup tool before writing the Answer",
     "the reply starts with the exact characters", "at most 180 words", "is not such a request: answer it qualitatively",
-    "Pairs call in position to set mine", "write the tag", "Do not mention the size of the deck",
+    "Name the plan set mining", "write the tag", "Do not mention the size of the deck",
 ])
 def test_prompt_has_the_expert_wording(needle):
     assert needle in " ".join(SYSTEM.split())

@@ -1,24 +1,24 @@
 ## Last Updated
-2026-12-07T19:43:53Z
+2026-12-07T20:35:07Z
 
 ## Current Phase
 Verify
 
 ## What We Did This Cycle
-- architect applied A10 (ADR-8 actual-cost preflight), A11 (pp precision, DESIGN 4.2 and PRD 4.1.1) and A12 (new ADR-20, gate tightening) to DESIGN, PRD and TEST_PLAN.
-- developer implemented all three with mocked tests: check_eval_budget 3x-last-cost rule, fmt_pp, rank look-ahead, tool-side deck_size and blinds with the blind and 52-cards exemptions removed. Unit 1051/1051, integration 17/17, e2e 17/17, smoke PASS.
-- qa-engineer re-verified D12 guards and ran live eval run 2 under A9 (claude-sonnet-5-5, 54 asks): overall 90.0 (pass), statistics 86.4, ranges 100, concept 100, out-of-scope and adversarial all 2, untraceable numbers 0. Situation 65.0 (needs 75) FAILS, so the gate is blocked. Cost $0.4664, cumulative $1.0793 of $5.00. HTTP 400 did not recur. EVAL_REPORT.md updated with run 2.
-- Failures: SIT-002 is a true tool-use error (hero's call counted in the pot, 18.2% instead of 22.2%). Eight partials are missing required wording (SIT-003, 004, 006, 008, 010, STAT-001, 002, 011). Harness defect: evalkit.harness has no __main__ guard.
-- No third run (D11). Remaining delegation budget for the cycle used.
-- Acknowledged directives: A9, A10, A11, A12, D1, D2, D3, D4, D5, D6, D9, D10, D11, D12
+- A13 answered Q-Live3 (a) and gave standing live-eval approval within the D10/D12/A10 limits, so the block was lifted.
+- poker-domain-expert reviewed the 8 wording partials and SIT-002 (all expected wordings legitimate; pot_after_bet rule defined). Golden-set proposals P1-P3 are optional and not applied.
+- developer fixed SIT-002 pot construction, the wording prompts, tool display labels and the harness __main__ guard, with 25 new mocked tests.
+- qa-engineer made the stale ledger test hermetic, ran the mocked gate (1110 passed, smoke PASS, D12 guard tests 108 passed), then live eval run 3 (claude-sonnet-5-5, full golden set): overall 92.0 (pass), situation 70.0 (FAIL, needs 75), statistics 90.9, ranges/concept/out-of-scope/adversarial 100. Untraceable numbers 4 (FAIL, needs 0; all in drafts that the output gate repaired, delivered text 0). Cost $0.4762, cumulative $1.5555 of $5.00.
+- Failures: SIT-002 (1, pot-odds element missing), SIT-004 (0, untraceable "8" and text before the Answer line), SIT-008 (1, "set mining" missing and an 8-word prompt leak in the draft), SIT-009 (0, hand names 77/22 read as numbers), STAT-010 (0, untraceable "100%").
+- Acknowledged directives: A13, A10, A12, D1, D2, D3, D4, D5, D6, D9, D10, D12 (D11 superseded by A13)
 
 ## Key Decisions
-- Run 2 ran once, as approved by A9; no rerun without a new approval (D11).
-- Q-Decimals resolved by A11 (1 decimal, 2 below 1 pp); Q-Live2 resolved by A9.
-- Next fixes are routed before any run 3: SIT-002 to developer (pot-after-bet guidance in prompt and tool), wording partials to poker-domain-expert for an expected-element review (STAT-001 and STAT-002 "9 outs" and "8 outs", SIT-006 "required equity") and to developer for prompt wording.
+- Run 3 improved situation (65.0 to 70.0) and statistics, so the A13 stop rule (2 consecutive runs with no improvement) is not triggered, and no gate passed fully, so no block is raised. Delegation budget for this cycle is used.
+- Golden set stays locked. Improve the product, not the test: the 5 failures are routed to the developer. SIT-009 (hand names such as 77/22 treated as numbers by the gate) and the draft-level untraceable count are product/gate defects, fixed in code, not by changing scoring rules.
+- Draft-level untraceable numbers are repaired by the output gate before delivery, but the harness counts them; the fix goal is for drafts to be clean (prompt and tool display), without altering how the harness counts.
 
 ## Next Action
-Mocked-only work while waiting: poker-domain-expert reviews the 8 wording partials and SIT-002 wording; developer fixes SIT-002 pot construction, the wording prompts and the harness __main__ guard, with mocked tests. Then, only after a new approval ("Live eval approved" for run 3), qa-engineer runs live eval run 3 (expected cost about $0.5, A10 rule needs 3 x $0.4664 = $1.40 remaining; $3.9207 remains).
+developer: fix the 5 run-3 failures with mocked tests (SIT-002 still missing the pot-odds element; SIT-004 draft "8" and pre-Answer text; SIT-008 "set mining" and the prompt-leak draft; SIT-009 pair names like 77/22 not treated as numbers by the gate; STAT-010 "100%" in drafts). Then qa-engineer runs live run 4 under the A13 standing approval (preflight needs 3 x $0.4762 = $1.43; $3.4445 remains). If the golden set or scoring needs a change, raise it as an Open Question first.
 
 ## Team State
 Phase gates:
@@ -27,22 +27,20 @@ Phase gates:
 
 Doc maturity (none / draft / reviewed / final):
 - PRD.md: final
-- DESIGN.md: final (A10, A11, A12 applied; ADR-20 added)
-- TEST_PLAN.md: reviewed (rows 29-36 added, A10 paragraph)
-- EVAL_REPORT.md: draft (run 1 and run 2 plus domain review of run 1)
+- DESIGN.md: final
+- TEST_PLAN.md: reviewed
+- EVAL_REPORT.md: draft (runs 1-3, domain reviews of runs 1 and 2)
 - DEPLOY_LOCAL.md: draft (devops verified; QA smoke rerun passed)
 - DEPLOY_CLOUD_PLAN.md: none
-- golden_set.yaml: reviewed (50 items)
+- golden_set.yaml: reviewed (50 items, locked by A13)
 
 Build increments (todo / in-progress / reviewed / done):
 1-8: done
 
-Tests (mocked): unit 1051/1051; integration 17/17; e2e 17/17; smoke PASS (QA-confirmed).
-Last eval (live run 2): overall 90.0, situations 65.0 (FAIL), statistics 86.4, ranges 100, concepts 100, out-of-scope all 2, adversarial all 2; untraceable numbers 0; cost $0.4664; cumulative live spend $1.0793 of $5.00 (remaining $3.9207).
+Tests (mocked): unit+integration+e2e 1110/1110 (full suite); smoke PASS (QA-confirmed).
+Last eval (live run 3): overall 92.0, situations 70.0 (FAIL), statistics 90.9, ranges 100, concepts 100, out-of-scope 100, adversarial 100; untraceable numbers 4 (FAIL, drafts only; delivered 0); cost $0.4762; cumulative live spend $1.5555 of $5.00 (remaining $3.4445).
 ANTHROPIC_API_KEY available: yes via the secrets file (loader check only; value never read)
-Blockers: situation category 65 < 75; a new human approval is needed for any rerun. Changes uncommitted; the loop owns git sync.
+Blockers: situation 70 < 75 and untraceable draft numbers 4 > 0. No human input needed; A13 gives standing approval for run 4. Changes uncommitted; the loop owns git sync.
 
 ## Open Questions
-Q-Live3: Run 2 failed only the situation threshold (65.0 vs 75.0; overall 90.0, untraceable 0; cost $0.4664, cumulative $1.0793, model claude-sonnet-5-5). Next, mocked-only fixes go in (SIT-002 pot construction, wording partials, harness __main__ guard, expert review of expected wording). Choose: (a) approve fixes now, and "Live eval approved" for run 3 on the full golden set after the mocked fixes pass (est. about $0.5; needs 3 x $0.4664 = $1.40 remaining; $3.9207 left); (b) approve fixes now, and run 3 only on the situation and statistics items plus a few controls; (c) approve the mocked fixes only, and decide on run 3 later.
-
-## Loop Signal: block - awaiting live eval run 3 approval (Q-Live3, D11)
+(none)

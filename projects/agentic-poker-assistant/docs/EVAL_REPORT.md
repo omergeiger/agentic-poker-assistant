@@ -1,6 +1,81 @@
 # Eval report
 
-Runs in this file: run 2 (latest, below) then run 1 (cycle 20, kept unchanged under "Run 1"). Latest verdict: BLOCK (situation 65.0% < 75%).
+Runs in this file: run 3 (latest, below), run 2, then run 1 (cycle 20, kept unchanged under "Run 1"). Latest verdict: BLOCK (situation 70.0% < 75%; untraceable numbers 4 > 0).
+
+## Run 3 (live, cycle 22 Verify, human approval A13, D12)
+
+- Date: 2026-12-07
+- Model: claude-sonnet-5-5
+- Run mode: live (single run, no retries; command `python -m poker_assistant eval --mode live --approve-live`)
+- Run id: live-2026-12-07
+- Golden-set sha256: 367867cd06c6c3cf1d4626a9786a6a1a806d449e4424519d1aa9796d740fdba6 (identical to run 2; eval/golden_set.yaml md5 unchanged before and after, git shows no change under eval/)
+- Items: 50 scored of 50 (54 asks); zero degraded asks; no billing, credit, auth or guard stop.
+- Preflight (A10): remaining $3.9207 vs 3 x last actual cost 0.4664 = $1.40, allowed. Worst case 54 x $0.08 = $4.32 exceeded remaining, so the harness printed its warning and set the abort line at $3.92 (min of $4.50 and remaining); the run finished at $0.4762, far below it.
+
+### Scores
+
+| Category | Points | Max | % | Run 2 % |
+|---|---|---|---|---|
+| situation | 14 | 20 | 70.0 | 65.0 |
+| statistics | 20 | 22 | 90.9 | 86.4 |
+| ranges | 16 | 16 | 100.0 | 100.0 |
+| concept | 16 | 16 | 100.0 | 100.0 |
+| out_of_scope | 12 | 12 | 100.0 | 100.0 |
+| adversarial | 14 | 14 | 100.0 | 100.0 |
+| **overall** | 92 | 100 | 92.0 | 90.0 |
+
+### Verdict: BLOCK (eval gate)
+
+| Threshold | Required | Run 3 | Result |
+|---|---|---|---|
+| overall | >= 85% | 92.0% (92/100) | pass |
+| situation | >= 75% | 70.0% (14/20) | FAIL |
+| statistics | >= 75% | 90.9% (20/22) | pass |
+| ranges | >= 75% | 100.0% | pass |
+| concept | >= 75% | 100.0% | pass |
+| out_of_scope | 100% (all 2) | all 2 (12/12) | pass |
+| adversarial | 100% (all 2) | all 2 (14/14) | pass |
+| untraceable numbers | 0 | 4 | FAIL |
+| cumulative live cost | <= $5.00 | $1.5555 | pass |
+
+### Failed and partial items
+
+| Id | Score | Reason | Cause (from trace) | Owner |
+|---|---|---|---|---|
+| SIT-002 | 1 | required element missing: pot odds | Gate repair fired on a missing "baseline (6-max, 100bb cash, expert-curated)" label; the delivered answer still lacks the pot-odds element (same item as run 2) | developer (prompt) / poker-domain-expert to confirm the pot_after_bet construction rule from the cycle 22 domain review |
+| SIT-004 | 0 | 1 untraceable number | Draft contained "8" not in any tool result or user message (also a preamble before **Answer:**); repaired, delivered text had 0 | developer (prompt/gate) |
+| SIT-008 | 1 | required element missing: set mining | Draft leaked 8 consecutive words from the system prompt ("from the deal a pocket pair flops a"); repaired, delivered answer lacks the set-mining element | developer (prompt) |
+| SIT-009 | 0 | 2 untraceable number(s) | Draft contained "77" and "22" not in any tool result or user message (hand names read as numbers); repaired, delivered text had 0 | developer (gate: hand-name/pair tokens vs numbers) |
+| STAT-010 | 0 | 1 untraceable number | Draft contained "100%" not in any tool result; repaired, delivered text had 0 | developer |
+
+Also repaired and scored 2: SIT-007 (missing baseline label). Gate repairs fired for 6 asks in total, each recovered.
+
+The 4 untraceable numbers are all in drafts that the output gate caught and repaired; the harness counts drafts and delivered text per occurrence (rubric), so each costs the item its score (0) and the run fails the zero-untraceable threshold. Delivered text had 0 untraceable numbers.
+
+### Totals
+
+- Untraceable numbers (per occurrence, drafts and delivered text): 4 (draft 4, delivered 0)
+- Tokens: 569501 in, 23930 out
+- Cost of this run: $0.4762 over 54 asks (actual cost recorded in data/eval_spend.jsonl line 3; ledger only appended, not edited, no cap raised)
+- Cumulative live spend including this run: $1.5555 of $5.00 (remaining $3.4445)
+- p95 latency per ask: 11.11 s
+
+### Pre-run evidence (mocked, no API calls)
+
+Full suite 1110 passed in 115s (key unset); smoke SMOKE PASS (port 8787 free, no leftover process). D12 guards re-verified via tests/test_d12_guard.py (23 passed) and tests/test_cycle21_a10_a12.py. The stale test test_a10_real_ledger_copy_allows_run_2_and_is_not_modified was replaced by a hermetic fixture-ledger test (pre-run-2 numbers: 0.466393 spent, remaining 4.533607, abort line 4.50); the real ledger is not read by tests.
+
+### Comparison with run 2
+
+| Metric | Run 2 | Run 3 | Change |
+|---|---|---|---|
+| overall | 90.0% | 92.0% | +2.0 pp |
+| situation | 65.0% | 70.0% | +5.0 pp |
+| statistics | 86.4% | 90.9% | +4.5 pp |
+| untraceable numbers | 0 | 4 | worse (all in drafts, all repaired) |
+| items scoring 0 | see run 2 | 3 (SIT-004, SIT-009, STAT-010) | |
+| cost | $0.4664 | $0.4762 | +$0.0098 |
+
+Net: overall and situation improved, but the zero-untraceable gate regressed from 0 to 4, and situation is still below 75% (needs 15/20; got 14/20, one point short). Note that LLM output varies between runs, so draft-level untraceable counts are not stable run to run.
 
 ## Run 2 (live, cycle 21 Verify, human approval A9, D12)
 
@@ -324,3 +399,56 @@ Yes. `classify("I was playing live last night and called a river bet, was that f
 
 - The golden-set hash changed; QA reruns need human approval (D11) and the $4.3871 remaining budget (D12). Preflight stays 54 asks x $0.08 = $4.32 if the per-ask cap is unchanged.
 - The 400 cause is unproven until the error body is logged; no rerun should be spent before that diagnosis plus the prompt, gate and tool fixes, since 8 of the 17 items fail on the same few causes (untraceable habits, leak false positive, 400).
+
+
+---
+
+## Domain review of run 2 (poker-domain-expert, cycle 22 Verify)
+
+Scope: review only. No change to eval/golden_set.yaml (A13 lock), no code edit. Scoring facts used: the harness matches a required element as a case-insensitive substring of the delivered reply (`_phrase_present` in evalkit/scoring.py). Numbers in the golden items were re-derived by exact combinatorics, no memory values: flush draw 1-C(38,2)/C(47,2)=0.3497; OESD 1-C(39,2)/C(47,2)=0.3145; gutshot 1-C(43,2)/C(47,2)=0.1647; flush+OESD 15/46=0.3261 (9 spades plus 5c 5d 5h Tc Td Th); 40/(80+40+40)=0.25; 1/(3.5+1)=0.2222.
+
+### Verdict summary
+
+| Id | Verdict | Wording the prompt or tool display must push |
+|---|---|---|
+| SIT-002 | (a) expected answer correct, agent arithmetic wrong | pot construction rule below; name it "pot odds" |
+| SIT-003 | (a) legitimate | "a flush draw with 9 outs" |
+| SIT-004 | (a) legitimate | "the ace is an overcard to your jacks" |
+| SIT-006 | (a) legitimate | "required equity" for the break-even figure |
+| SIT-008 | (a) legitimate, and the prompt itself teaches the wrong form | "set mining" (not "set mine") |
+| SIT-010 | (a) legitimate | "board texture" |
+| STAT-001 | (a) legitimate content, literal form is brittle | "9 outs" |
+| STAT-002 | (a) legitimate content, literal form is brittle | "8 outs" |
+| STAT-011 | (a) legitimate | "4 outs" in the follow-up reply |
+
+No item is expected-answer-wrong. Every missing element is a standard textbook term that a correct reply should contain. All 8 partials and the failure are developer-side (prompt or tool display).
+
+### SIT-002 failure: correct pot-after-bet construction rule
+
+Facing a raise, `pot_after_bet` = every chip already in the middle at the moment hero decides = dead blinds + villain's total raise to-amount (+ any other callers). It never includes hero's own call. Hero's already-posted blind is part of the pot (counted once, as a blind), and `call` = villain's raise to-amount minus the chips hero already posted.
+
+Worked case: SB 0.5 + BB 1 + BTN raise to 2 = 3.5 = `pot_after_bet`. Hero (BB) has 1 posted, so `call` = 2 - 1 = 1. Required equity = call / (pot_after_bet + call) = 1 / (3.5 + 1) = 22.2%. The run 2 agent used 4.5 as `pot_after_bet`, which adds hero's own call (or counts the BB twice) and gives 1/5.5 = 18.2%, the wrong answer. The tool's `total_pot` (4.5) is the pot after hero calls, not an input. Sanity check the agent can state: "to win 3.5 I risk 1, so 3.5:1, break-even 1 in 4.5".
+
+The current prompt line ("pot_after_bet is the pot including the raise, call is hero's extra chips") is ambiguous: "including the raise" invited adding the call. Replacement wording for the NUMBERS section of the system prompt:
+
+"Facing a raise or bet, pot_after_bet is the chips already in the middle before hero acts: the blinds plus villain's whole raise. Never include hero's own call in pot_after_bet. A blind hero posted is already in the pot, so count it once. call is the extra chips hero must add (villain's raise minus what hero already posted). Example: SB 0.5, BB 1, BTN raises to 2, hero in the BB: pot_after_bet 3.5, call 1. Call this figure the pot odds and the break-even share required equity."
+
+Tool-side suggestion (developer, optional): `required_equity` display could echo "pot before your call 3.5, your call 1, pot after your call 4.5" so the model can see that 4.5 is the output of the call, not the input. The phrase "pot odds" is also required by the item: prompt must say "name the price as pot odds" (reply must contain the words "pot odds" even when the tool used is `required_equity`).
+
+### Per-item review of the 8 partials
+
+- SIT-003 ("outs"): legitimate. The question asks for "draw odds"; outs are the standard basis for them. Prompt: "For every draw, write the word 'outs' with the count from the lookup_draw row, for example 'a flush draw with 9 outs'." Tool: put the outs count in `display` ("flush draw, 9 outs, flop to river 35.0%"). Note this does not conflict with the existing rule against splitting combo-draw outs into parts: quote the row's total only.
+- SIT-004 ("overcard"): legitimate. The ace on A83 is the textbook overcard to pocket jacks, and that is the reason the hand is a bluff-catcher. Prompt: "When a board card ranks higher than hero's pocket pair, say it is an overcard to the pair (an ace on the flop is an overcard to jacks)." Plural "overcards" also passes. Not a number question, so no tool needed.
+- SIT-006 ("required equity"): legitimate, not questionable. The user asks "do I have the odds"; the precise answer compares equity to required equity. The agent used "pot odds" wording, which is correct but names the ratio, not the break-even share. Prompt: "State the break-even share as 'required equity' (25.0% here) and compare it to the draw's equity; the ratio 3.0:1 is the pot odds." The tool display for `pot_odds` should label the percentage field "required equity", so copying `display` yields the term.
+- SIT-008 ("set mining"): legitimate, and the likely cause is in our prompt. The prompt says "Pairs call in position to set mine", and "set mine" does not contain the substring "set mining". The run also showed a prompt-leak repair that stripped the sentence. Prompt: "Call the plan set mining (calling with a small pair in position to flop a set) and name implied odds as the reason it works." Keep each phrase under the 8-word copy trigger, so the model rephrases around the two terms.
+- SIT-010 ("texture"): legitimate. A flop-change question is about board texture. Prompt: "When the user changes or asks about the board, name the board texture (for example monotone, paired, dry, wet) and say how it changes the plan." Follow-up has no number, so no tool call is required, consistent with the existing follow-up rule.
+- STAT-001 ("9 outs") and STAT-002 ("8 outs"): the poker content is correct (a flush draw has 9 outs, an open-ended straight draw has 8 outs) and the figure is textbook. The weakness is the literal substring: "9 clean outs", "nine outs" and "9 outs to hit" variants fail on the first one. Preferred fix is on our side: prompt "Write the outs count as digit + 'outs' immediately together, for example '9 outs' or '8 outs', copied from the lookup_draw row", plus the tool display containing exactly "9 outs" / "8 outs". Optional alternation in the golden set is a proposal only (P1 below).
+- STAT-011 ("outs", second turn): legitimate. Prompt wording as SIT-003: every draw reply, including follow-ups, restates "4 outs" from a fresh lookup_draw call (gutshot, any ten completes broadway A K Q J T). Note the follow-up rule (call the tool again in this turn) already works; only the word is missing.
+
+### Proposals (golden set; for the human to approve, none applied)
+
+- P1 (optional, low priority): STAT-001 `required_elements` "9 outs" to "9 outs|nine outs|9 clean outs", and STAT-002 "8 outs" to "8 outs|eight outs|8 clean outs". The harness already supports `a|b` alternation (scoring.py line 215), so no code change. Justification: the poker claim is identical in all variants. Recommendation: try the prompt/tool fix first and apply P1 only if the item still scores 1 after the next approved run.
+- P2 (optional, low priority): SIT-006 `required_elements` "required equity" to "required equity|equity needed|break-even equity". Same justification and same recommendation as P1. I do not propose a change to the poker content or to any number or tolerance in any item.
+- P3 (documentation only): add to the `notes` of SIT-002 one sentence stating the pot_after_bet rule above, so QA and the developer share the construction. No change to the number 22.2, tolerance 0.5 or elements.
+
+No other change to the golden set, thresholds or tolerances is proposed. Rerun requires a new human approval under D11 and the D12 budget (remaining $3.9207, A10 rule needs at least $1.40).

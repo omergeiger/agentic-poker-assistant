@@ -35,7 +35,9 @@ def pot_odds(pot: object, bet: object) -> dict:
               "mdf": float(mdf), "bluff_breakeven": float(bluff), "pot_after_bet": float(after_bet),
               "total_pot_after_call": float(total)}
     display = {"pot": fmt_num(p), "bet": fmt_num(b), "pot_odds_ratio": fmt_ratio(ratio),
-               "required_equity": fmt_pct(required), "mdf": fmt_pct(mdf), "bluff_breakeven": fmt_pct(bluff),
+               "required_equity": fmt_pct(required),
+               "required_equity_label": f"required equity {fmt_pct(required)}",
+               "pot_odds_label": f"pot odds {fmt_ratio(ratio)}", "mdf": fmt_pct(mdf), "bluff_breakeven": fmt_pct(bluff),
                "pot_after_bet": fmt_num(after_bet), "total_pot_after_call": fmt_num(total), "blinds": dict(BLINDS)}
     return ok("pot_odds", {"pot": fmt_num(p), "bet": fmt_num(b)}, tool_source("pot_odds", pot=fmt_num(p), bet=fmt_num(b)),
               display, result=result)
@@ -48,7 +50,9 @@ def required_equity(pot_after_bet: object, call: object) -> dict:
     req = c / total
     result = {"pot_after_bet": float(pab), "call": float(c), "total_pot": float(total), "required_equity": float(req)}
     display = {"pot_after_bet": fmt_num(pab), "call": fmt_num(c), "total_pot": fmt_num(total),
-               "required_equity": fmt_pct(req), "blinds": dict(BLINDS)}
+               "required_equity": fmt_pct(req),
+               "pot_note": f"pot before your call {fmt_num(pab)}, your call {fmt_num(c)}, pot after your call {fmt_num(total)}",
+               "blinds": dict(BLINDS)}
     return ok("required_equity", {"pot_after_bet": fmt_num(pab), "call": fmt_num(c)},
               tool_source("required_equity", pot_after_bet=fmt_num(pab), call=fmt_num(c)), display, result=result)
 

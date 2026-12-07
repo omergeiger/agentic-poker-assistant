@@ -488,3 +488,7 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
     if dest is not None:
         say(f"report written: {write_report(run, dest)}")
     return 0 if run.verdict == "PASS" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
