@@ -16,8 +16,9 @@ missing: memory then uses the local JSONL file).
 
 ## API key
 
-Live mode needs `ANTHROPIC_API_KEY` in the environment, or in `a local key file outside the repo`. Mock mode
-(`PSA_LLM=mock`) needs no key and no network.
+Live mode needs `ANTHROPIC_API_KEY` in the environment, or in `a local key file outside the repo` (outside the
+repo; `.env.example` shows the variable name with a placeholder). The project does not read a `.env` in its own tree. Mock
+mode (`PSA_LLM=mock`) needs no key and no network. Never paste the key into chat, docs or commands.
 
 ## Run
 
@@ -45,4 +46,7 @@ env -u ANTHROPIC_API_KEY PSA_LLM=mock .venv/bin/pytest -q
 PSA_LLM=mock .venv/bin/python scripts/smoke_test.py            # starts serve, checks /health and /chat, stops it, checks the port
 ```
 
-No command leaves a process running in the background.
+The offline eval is `.venv/bin/python -m poker_assistant eval --mode mocked` (no key). A live eval spends API credits and
+needs `--approve-live`.
+
+No command leaves a process running in the background. Full local guide with troubleshooting: `docs/DEPLOY_LOCAL.md`.

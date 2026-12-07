@@ -50,7 +50,25 @@ def make_client(api_key: str) -> anthropic.Anthropic:
     return anthropic.Anthropic(api_key=api_key, max_retries=0)
 
 
+_BILLING_WORDS = re.compile(r"credit balance|insufficient credit|out of credit|credits?\b.*\b(exhaust|low|depleted|insufficient)|"
+                            r"billing|spend(ing)? limit|usage limit|payment required|quota exceeded|purchase credits",
+                            re.IGNORECASE)
+
+
+def _is_billing(e: Exception) -> bool:
+    """D12 second layer: a credit / billing / spend-limit failure (402, or a 400/429 whose message says so). An ordinary
+    rate-limit 429 does not match and stays retryable."""
+    if not isinstance(e, anthropic.APIStatusError):
+        return False
+    if e.status_code == 402:
+        return True
+    return e.status_code in (400, 403, 429) and bool(_BILLING_WORDS.search(f"{e} {getattr(e, 'body', '') or ''}"))
+
+
 def _convert_error(e: Exception) -> LLMError:
+    if _is_billing(e):
+        return LLMError("billing", "The Anthropic API refused the call for billing, credit or spend-limit reasons "
+                                   "(no retries).", False)
     if isinstance(e, anthropic.AuthenticationError):
         return LLMError("auth", "The Anthropic API rejected the key (bad or missing key).", False)
     if isinstance(e, anthropic.PermissionDeniedError):

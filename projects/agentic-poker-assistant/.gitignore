@@ -8,3 +8,5 @@ data/bin/
 data/memory/
 data/traces/
 mcp/node_modules/
+.env.*
+!.env.example

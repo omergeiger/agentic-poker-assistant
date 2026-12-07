@@ -22,7 +22,7 @@ from typing import Callable, Mapping, TextIO
 import yaml
 
 from ..agent import Agent, build_agent
-from ..budget import BudgetExhausted, append_spend, eval_abort_line, spent_total
+from ..budget import BudgetExhausted, append_spend, eval_abort_line, spent_total, usage_cost
 from ..config import Config, ConfigError, check_eval_budget, load_config
 from ..memory import MemoryStore, file_memory
 from ..llm import LLMError, LLMResponse, ScriptedLLM, Usage, text_response, tool_response
@@ -196,19 +196,47 @@ class EvalRun:
 
 
 class _AuthWatch:
-    """Wraps the LLM so the harness learns of a bad key at the first ask and stops instead of retrying 54 times."""
+    """Wraps the LLM so the harness learns of a bad key or a billing / spend-limit error at the first ask and stops
+    instead of retrying 54 times. With `cfg` and `ledger` it is also the D12(a) per-call guard: before every model call
+    it reads the spend file fresh and refuses the call (hard stop, non-retryable) when recorded spend plus this run's
+    own calls plus the call's worst-case cost would pass `eval_total_cap_usd`."""
 
-    def __init__(self, inner):
+    def __init__(self, inner, cfg: Config | None = None, ledger: Path | None = None):
         self.inner = inner
+        self.cfg, self.ledger = cfg, ledger
         self.auth_failed = False
+        self.billing_failed = False
+        self.guard_stopped: str | None = None
+        self.run_cost = 0.0                      # this run's own calls so far (its ledger line is written at the end)
 
-    def create(self, *args, **kwargs) -> LLMResponse:
+    def _guard(self) -> None:
+        cfg = self.cfg
+        if cfg is None or self.ledger is None:
+            return
         try:
-            return self.inner.create(*args, **kwargs)
+            recorded = spent_total(self.ledger)                       # read fresh every call, sees other writers
+        except BudgetExhausted as e:
+            self.guard_stopped = f"cost abort: {e}"
+            raise LLMError("budget", self.guard_stopped, False) from None
+        worst = cfg.cost_cap_usd                  # one ask is capped at cost_cap_usd, so no call can cost more than that
+        if recorded + self.run_cost + worst > cfg.eval_total_cap_usd + 1e-9:
+            self.guard_stopped = (f"cost abort: recorded spend ${recorded:.4f} plus this run ${self.run_cost:.4f} plus "
+                                  f"worst-case call ${worst:.4f} would pass the ${cfg.eval_total_cap_usd:.2f} total cap")
+            raise LLMError("budget", self.guard_stopped, False)
+
+    def create(self, model, system, tools, messages, max_tokens, *args, **kwargs) -> LLMResponse:
+        self._guard()
+        try:
+            resp = self.inner.create(model, system, tools, messages, max_tokens, *args, **kwargs)
         except LLMError as e:
             if e.kind == "auth":
                 self.auth_failed = True
+            elif e.kind == "billing":
+                self.billing_failed = True
             raise
+        if self.cfg is not None:
+            self.run_cost += usage_cost(self.cfg.price, resp.usage)
+        return resp
 
 
 def item_memory(cfg: Config) -> tuple[MemoryStore, Path]:
@@ -258,10 +286,10 @@ def run_eval(cfg: Config, mode: str, *, golden_path: Path | None = None, scripts
     watch: _AuthWatch | None = None
     live_agent: Agent | None = None
     if live:
-        live_agent = build_agent(cfg, llm=_AuthWatch(llm) if llm is not None else None, tools=registry, env=env,
+        live_agent = build_agent(cfg, llm=_AuthWatch(llm, cfg, ledger) if llm is not None else None, tools=registry, env=env,
                                  secrets_file=secrets_file)
         if llm is None:
-            live_agent.llm = _AuthWatch(live_agent.llm)
+            live_agent.llm = _AuthWatch(live_agent.llm, cfg, ledger)
         watch = live_agent.llm
     else:
         if scripts is None:
@@ -305,6 +333,11 @@ def run_eval(cfg: Config, mode: str, *, golden_path: Path | None = None, scripts
                 ask_log.append(AskRecord(item["id"], k, reply.cost_usd, reply.steps, reply.degraded))
                 if watch is not None and watch.auth_failed:
                     aborted = "key invalid: the API rejected the key at the first model call (no retries)"
+                elif watch is not None and watch.billing_failed:
+                    aborted = ("billing abort: the API refused a call for credit, billing or spend-limit reasons "
+                               "(no retries); spend recorded so far is kept")
+                elif watch is not None and watch.guard_stopped:
+                    aborted = watch.guard_stopped
                 elif run_cost > line_usd + 1e-9:
                     aborted = (f"cost abort: run cost ${run_cost:.4f} passed the ${line_usd:.2f} abort line "
                                f"after {len(ask_log)} asks")

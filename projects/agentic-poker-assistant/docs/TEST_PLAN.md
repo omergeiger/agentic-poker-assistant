@@ -409,3 +409,49 @@ Reference confirmation log (increment 1), retrieved 2026-12-06 with WebFetch/Web
 | 2026-12-06 | INC8 tables | `generate_tables.py` rerun and diff of data/ before/after; `check_references.py`; `check_ranges_baseline.py` | validation 10/10; references 21/21 values, 10 distinct; only MANIFEST `generated_at` differs (tables and hashes identical); rerun's MANIFEST change reverted with `git checkout` so the tree is clean | PASS |
 | 2026-12-06 | INC8 G-T4 | `cc -O2 -Wall -o /tmp/veq_qa scripts/verify_equity.c` then `veq cats`, `veq headsup AsKd QhQc` | compiles, 0 warnings, rc=0; total 133,784,560 (7-card categories; flush 4,047,644, quads 224,848, SF 41,584 match the tables); AsKd vs QhQc equity 0.428352; binary removed | PASS |
 | 2026-12-06 | INC8 deferred | integration suite, live eval, clean-clone setup.sh | tests/integration still absent (Verify); live eval not run (D10/D11); setup.sh not re-run from a clean clone (would reinstall packages; Deploy-Local check) | n/a |
+
+## 16. Cycle 19 Verify (mocked only, override O1: no live call)
+
+### 16.1 Implemented integration tests (`tests/integration/test_pipeline.py`, 17 tests)
+
+Real components, only the model is mocked (`ScriptedLLM`): `Agent.ask` + `ToolRegistry` (committed tables, calc tools, compiled `equity_core`) + router guardrail + output gate + `MemoryStore` (file backend, Python fake MCP server, and the real pinned Node Memory server in the `needs_node` test) + tracer.
+
+| ID | Test | Covers | Scenario |
+|---|---|---|---|
+| IT-01 | `test_calc_tool_result_flows_into_a_gated_answer_with_a_source_tag` | AC-3, AC-5 | real `pot_odds` result reaches the model, answer passes gate with `tool:` source tag |
+| IT-04 | `test_number_the_tools_never_produced_is_caught_by_the_gate_and_repaired` | AC-5, AC-26 | invented 31.0% repaired once, then pass |
+| IT-01 | `test_table_lookup_and_native_equity_binary_are_used_end_to_end` | AC-3 | table lookup + exact AsAh vs KsKh via compiled binary |
+| IT-03 | `test_tool_error_is_reported_to_the_model_and_the_loop_still_answers`, `test_tool_withdrawn_after_repeated_failures_without_stopping_the_answer`, `test_model_outage_degrades_with_a_readable_message_and_no_traceback` | AC-21, FR-26 | tool failure, withdrawal, bounded retries then degrade |
+| IT-02, IT-12 | `test_per_question_cost_cap_stops_the_loop_before_the_call_that_would_pass_it`, `test_step_limit_ends_a_runaway_tool_loop_with_a_labelled_partial` | AC-1, NFR-3 | budget limits |
+| IT-07 | `test_guardrail_blocks_before_any_model_or_tool_call` (3 params) | AC-22..25 | live play, adversarial, out of scope: zero model and tool calls |
+| IT-09 | `test_preference_survives_a_restart_and_reaches_the_next_prompt`, `test_memory_view_then_wipe_leaves_nothing_even_after_the_session_ends` | AC-16, AC-17 | persistence, view, wipe not undone by `end_session` |
+| IT-10 | `test_agent_over_the_mcp_client_and_fake_server_persists_and_stops_the_server`, `test_missing_mcp_server_degrades_to_the_file_and_the_answer_is_unaffected` | AC-18, AC-19, D6 | MCP client + fake server, degrade to file |
+| IT-10 | `test_agent_over_the_real_pinned_memory_mcp_server_round_trip_and_wipe` (`needs_node`) | AC-18, AC-17 | real Memory MCP server: save, hand state, view, wipe verified empty, client closed |
+| IT-11 | `test_trace_files_written_by_a_full_ask_contain_no_key_material` | AC-32, FR-38 | fake key in the question and tracer secret never reach trace files |
+
+IT-05, IT-06, IT-08 remain covered by the Agent-level tests in `test_agent_loop.py`, `test_agent_memory.py`, `test_router_plan.py`; IT-11 CLI/env aspects by `test_secrets.py` and `tests/e2e/test_cli_e2e.py`.
+
+### 16.2 D12 live-spend guard (`tests/test_d12_guard.py`, 17 passing + 5 xfail strict, zero API calls)
+
+| D12 | Requirement | Tests | Result |
+|---|---|---|---|
+| (a) | pre-ask guard refuses an ask that could take recorded spend + worst-case ask cost (0.08) past 5.00; hard stop | `test_a_defaults_are_the_d12_numbers`, `test_a_no_ask_is_made_that_could_push_recorded_plus_run_spend_past_the_total_cap[4.00,4.90]`, `test_a_remaining_budget_below_one_worst_case_ask_refuses_every_call_hard_stop`, `test_a_guard_is_a_hard_stop_not_a_warning_the_run_cannot_continue_past_it` | PASS |
+| (a) | guard reads the spend FILE at each call | `test_a_guard_rereads_the_spend_file_before_each_call`, `test_a_agent_has_a_per_model_call_spend_file_guard` | xfail strict: DEFECT (harness reads the file once at preflight; guard is per ask, not per model call) |
+| (b) | `check_eval_budget` before each run, abort at the 4.50 line | `test_b_check_eval_budget_passes_at_the_default_golden_set_and_returns_the_worst_case`, `test_b_check_eval_budget_aborts_one_ask_over_the_4_50_line`, `test_b_preflight_runs_it_before_every_run_in_both_modes_and_wraps_the_refusal`, `test_b_abort_line_is_min_of_4_50_and_what_is_left_of_5_00`, `test_b_the_caps_cannot_be_raised_by_environment_or_cli_flags_in_the_harness` | PASS |
+| (c) | crossing run refused with zero calls; spend kept on abort | `test_c_run_that_would_cross_the_cap_is_refused_with_zero_calls_and_the_ledger_untouched`, `test_c_spend_recorded_before_an_abort_is_kept_and_the_aborted_run_is_added`, `test_c_a_run_aborted_by_a_crash_keeps_its_spend_and_never_edits_earlier_lines`, `test_c_a_corrupt_spend_file_is_a_refusal_with_zero_calls_never_a_silent_reset`, `test_c_mocked_runs_never_touch_the_spend_file` | PASS |
+| 2nd layer | billing / spend-limit / credit error is a hard stop, no retries | `test_billing_or_spend_limit_error_aborts_the_live_run_at_the_first_call_without_retries[400-credit,402-billing,429-spend-limit]` (xfail strict), `test_a_non_billing_client_error_today_is_not_retried_but_the_run_continues` (pins current behavior), `test_auth_error_is_a_hard_stop_with_no_retry_and_no_other_key` (PASS) | DEFECT: 400/402 are not retried but the run continues all 54 asks (42 calls observed); 429 is retried (126 calls) |
+
+The xfail(strict) markers must be removed when the developer fixes the defects; strict mode makes the suite fail until they are.
+
+### 16.3 Evidence (2026-12-07, key never read, no live call)
+
+| Check | Command | Result |
+|---|---|---|
+| unit | `.venv/bin/python -m pytest tests -q --ignore=tests/e2e --ignore=tests/integration` | 936 passed, 5 xfailed |
+| integration | `.venv/bin/python -m pytest tests/integration -q` | 17 passed |
+| e2e | `.venv/bin/python -m pytest tests/e2e -q` | 17 passed |
+| all | `.venv/bin/python -m pytest tests -q -rx` | 970 passed, 5 xfailed, 0 failed, 0 skipped |
+| smoke | `PSA_LLM=mock .venv/bin/python scripts/smoke_test.py` | SMOKE PASS, port 8787 free afterwards |
+| stubs | grep TODO/FIXME/NotImplementedError in src, scripts, new tests; `tests/test_no_stubs.py` | none; bare `pass` only in except bodies and exception classes |
+| secrets | `git grep -E "sk-ant-[A-Za-z0-9_-]{10,}"` | 0 matches |
+| key availability | env var and file existence only | `ANTHROPIC_API_KEY` unset; `a local key file outside the repo` exists (content not read) |
