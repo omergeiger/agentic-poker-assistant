@@ -23,7 +23,7 @@ def test_pot_odds_pot_100_bet_50(tools):
     env = call_ok(tools, "pot_odds", pot=100, bet=50)
     assert env["display"] == {"pot": "100", "bet": "50", "pot_odds_ratio": "3.0:1", "required_equity": "25.0%",
                               "mdf": "66.7%", "bluff_breakeven": "33.3%", "pot_after_bet": "150",
-                              "total_pot_after_call": "200"}
+                              "total_pot_after_call": "200", "blinds": {"sb": "0.5bb", "bb": "1bb", "pot_preflop": "1.5bb"}}
     assert env["result"]["pot_after_bet"] == 150 and env["result"]["pot_odds_ratio"] == 3.0
     assert env["source"] == "tool:pot_odds(pot=100,bet=50)"
 
@@ -46,7 +46,7 @@ def test_ev_call(tools):
     # equity 0.4, win 0.4 x 150 = 60, lose 0.6 x 50 = 30, ev +30
     env = call_ok(tools, "ev_call", equity=0.4, pot_after_bet=150, call=50)
     assert env["display"] == {"equity": "40.0%", "pot_after_bet": "150", "call": "50", "win_part": "60",
-                              "lose_part": "30", "ev": "30"}
+                              "lose_part": "30", "ev": "30", "blinds": {"sb": "0.5bb", "bb": "1bb", "pot_preflop": "1.5bb"}}
     assert call_ok(tools, "ev_call", equity=0.2, pot_after_bet=150, call=50)["display"]["ev"] == "-10"
     assert tools.call("ev_call", {"equity": 35, "pot_after_bet": 150, "call": 50})["error"] == "invalid_input"
 
@@ -58,7 +58,8 @@ def test_spr(tools):
 
 def test_combos_calculator_hand_verified(tools):
     aa = call_ok(tools, "combos", hand_class="AA")
-    assert aa["display"] == {"hand": "AA", "combos": "6", "total_combos": "1,326", "probability": "0.45%"}
+    assert aa["display"] == {"hand": "AA", "combos": "6", "total_combos": "1,326", "probability": "0.45%",
+                              "deck_size": "52"}
     assert aa["result"]["suited_combos"] is None and aa["result"]["probability"] == pytest.approx(6 / 1326)
     ak = call_ok(tools, "combos", hand_class="AK")
     assert (ak["result"]["combos"], ak["result"]["suited_combos"], ak["result"]["offsuit_combos"]) == (16, 4, 12)

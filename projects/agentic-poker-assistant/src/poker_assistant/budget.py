@@ -100,6 +100,17 @@ def spent_total(ledger: Path) -> float:
                               f"restore it before a live run (the cumulative cap cannot be checked)") from None
 
 
+def last_run_cost(ledger: Path) -> float | None:
+    """`cost_usd` of the last non-blank ledger line (the previous live run's actual cost); None when there is no
+    ledger or no run in it. A corrupt ledger raises `BudgetExhausted` like `spent_total`."""
+    spent_total(ledger)            # validates every line, raises on corruption
+    try:
+        lines = [l for l in Path(ledger).read_text(encoding="utf-8").splitlines() if l.strip()]
+    except FileNotFoundError:
+        return None
+    return float(json.loads(lines[-1])["cost_usd"]) if lines else None
+
+
 def eval_abort_line(cfg: Config, ledger: Path | None = None) -> float:
     """`min(eval_cost_cap, eval_total_cap - spent so far)`. Raises when nothing is left (the run must not start)."""
     remaining = round(cfg.eval_total_cap_usd - spent_total(ledger or cfg.eval_spend_file), 6)

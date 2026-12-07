@@ -78,8 +78,7 @@ def test_label_exemption_does_not_hide_ordinary_prompt_prose():
     assert gate._leaks(prose + ", then explain it", SYSTEM) is not None
 
 
-@pytest.mark.parametrize("text", ["SB 0.5bb, BB 1bb", "the 1.5bb in the pot", "blinds 1.5bb", "BB 1", "the small blind is 0.5",
-                                  "a 52-card deck", "a 52 card deck", "K-7-2 rainbow", "K72 flop", "a 5 or a 10", "9 or 10",
+@pytest.mark.parametrize("text", ["K-7-2 rainbow", "K72 flop", "a 5 or a 10", "9 or 10",
                                   "pair of 10s", "the K-10-2 board"])
 def test_exempt_constants_and_ranks(text):
     assert nums(text) == []
@@ -121,9 +120,9 @@ def test_numbers_from_the_new_displays_are_traceable(tools):
     assert all(gate._matches(t, allowed) for t in gate.extract_numbers("rank 165 of 169, from a 52-card deck 169 52"))
 
 
-def test_error_pp_displays_one_decimal(tools):
+def test_error_pp_displays_by_the_pct_rule(tools):
     shown = {n: tools.call("lookup_outs_to_equity", {"outs": n, "street": "flop->river"})["display"]["error_pp"] for n in (9, 8)}
-    assert shown[9] == "+1.0 pp" and re.fullmatch(r"[+-]\d\.\d pp", shown[8])
+    assert shown[9] == "+1.0 pp" and shown[8] == "+0.55 pp"
     res = [tools.call("lookup_outs_to_equity", {"outs": 9, "street": "flop->river"})]
     assert gate.count_untraceable("The error is about 1.0 pp.", ctx(res)) == 0
 

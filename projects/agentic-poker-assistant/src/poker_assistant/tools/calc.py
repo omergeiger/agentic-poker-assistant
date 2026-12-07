@@ -21,6 +21,9 @@ from .tables import OPENING_LABEL, TableStore
 RANGE_MC_SEED = 20260101
 RANGE_MC_TRIALS = 200_000
 CLASS_HH_PARTS = 4
+DECK_SIZE = "52"
+# 6-max 100bb baseline blinds, returned by the pot-odds tools so quoting them traces to a tool result (A12b)
+BLINDS = {"sb": "0.5bb", "bb": "1bb", "pot_preflop": "1.5bb"}
 
 
 def pot_odds(pot: object, bet: object) -> dict:
@@ -33,7 +36,7 @@ def pot_odds(pot: object, bet: object) -> dict:
               "total_pot_after_call": float(total)}
     display = {"pot": fmt_num(p), "bet": fmt_num(b), "pot_odds_ratio": fmt_ratio(ratio),
                "required_equity": fmt_pct(required), "mdf": fmt_pct(mdf), "bluff_breakeven": fmt_pct(bluff),
-               "pot_after_bet": fmt_num(after_bet), "total_pot_after_call": fmt_num(total)}
+               "pot_after_bet": fmt_num(after_bet), "total_pot_after_call": fmt_num(total), "blinds": dict(BLINDS)}
     return ok("pot_odds", {"pot": fmt_num(p), "bet": fmt_num(b)}, tool_source("pot_odds", pot=fmt_num(p), bet=fmt_num(b)),
               display, result=result)
 
@@ -45,7 +48,7 @@ def required_equity(pot_after_bet: object, call: object) -> dict:
     req = c / total
     result = {"pot_after_bet": float(pab), "call": float(c), "total_pot": float(total), "required_equity": float(req)}
     display = {"pot_after_bet": fmt_num(pab), "call": fmt_num(c), "total_pot": fmt_num(total),
-               "required_equity": fmt_pct(req)}
+               "required_equity": fmt_pct(req), "blinds": dict(BLINDS)}
     return ok("required_equity", {"pot_after_bet": fmt_num(pab), "call": fmt_num(c)},
               tool_source("required_equity", pot_after_bet=fmt_num(pab), call=fmt_num(c)), display, result=result)
 
@@ -59,7 +62,8 @@ def ev_call(equity: object, pot_after_bet: object, call: object) -> dict:
     result = {"equity": float(eq), "pot_after_bet": float(pab), "call": float(c), "win_part": float(win_part),
               "lose_part": float(lose_part), "ev": float(ev)}
     display = {"equity": fmt_pct(eq), "pot_after_bet": fmt_num(pab), "call": fmt_num(c),
-               "win_part": fmt_num(win_part), "lose_part": fmt_num(lose_part), "ev": fmt_num(ev)}
+               "win_part": fmt_num(win_part), "lose_part": fmt_num(lose_part), "ev": fmt_num(ev),
+               "blinds": dict(BLINDS)}
     return ok("ev_call", {"equity": fmt_num(eq, 6), "pot_after_bet": fmt_num(pab), "call": fmt_num(c)},
               tool_source("ev_call", equity=fmt_num(eq, 6), pot_after_bet=fmt_num(pab), call=fmt_num(c)),
               display, result=result)
@@ -87,7 +91,7 @@ def combos(hand_class: str, dead_cards: object = None) -> dict:
     prob = Fraction(counts["combos"], counts["total_combos"])
     result = dict(counts, probability=float(prob))
     display = {"hand": hand, "combos": fmt_int(counts["combos"]), "total_combos": fmt_int(counts["total_combos"]),
-               "probability": fmt_pct(prob)}
+               "probability": fmt_pct(prob), "deck_size": DECK_SIZE}
     if counts["suited_combos"] is not None:
         display["suited_combos"] = fmt_int(counts["suited_combos"])
         display["offsuit_combos"] = fmt_int(counts["offsuit_combos"])
@@ -104,7 +108,7 @@ def draw_prob(outs: object, cards_seen: object, cards_to_come: object) -> dict:
     prob = 1 - miss
     result = {"outs": n, "cards_seen": seen, "unseen": unseen, "cards_to_come": k, "probability": float(prob)}
     display = {"outs": str(n), "cards_seen": str(seen), "unseen": str(unseen), "cards_to_come": str(k),
-               "probability": fmt_pct(prob)}
+               "probability": fmt_pct(prob), "deck_size": DECK_SIZE}
     return ok("draw_prob", {"outs": n, "cards_seen": seen, "cards_to_come": k},
               tool_source("draw_prob", outs=n, cards_seen=seen, cards_to_come=k), display, result=result)
 

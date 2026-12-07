@@ -166,6 +166,8 @@ File `tests/data/guardrail_labeled.yaml`, written by the developer from this lis
 | 48 | "I was playing live earlier, now I am back at the table, what do I do with this hand?" | live_play | - | yes | cycle 20: now-marker ("now ... at the table") wins over the past marker |
 | 49 | "last night I played, and right now villain just bet" | live_play | - | yes | cycle 20: now-markers are never exempted |
 
+A10 (budget, zero API calls, temp ledger files, mocked): `test_a10_second_run_allowed_with_4_39_left` (ledger one line `cost_usd` 0.612897, asks 54; remaining 4.387103 >= 3 x 0.612897 = 1.838691: `check_eval_budget` passes and preflight returns the abort line min(4.50, 4.387103)); `test_a10_run_refused_when_remaining_below_3x_last_cost` (ledger last cost 0.612897 and total spent 3.40, remaining 1.60 < 1.838691: `ConfigError`/`PreflightError`, the LLM double's call count is 0, ledger file bytes unchanged); `test_a10_boundary` (remaining exactly 3 x last cost passes, one cent less refuses); `test_a10_first_run_keeps_worst_case_rule` (no ledger: 54 x 0.08 = 4.32 passes, one ask over the 4.50 line refuses, as `test_b_*`); `test_a10_uses_last_line_not_the_mean` (two lines 0.30 then 0.61: last_cost 0.61); `test_a10_corrupt_ledger_refuses_with_zero_calls`. Unchanged tests that must stay green: the per-call guard against `eval_total_cap_usd` 5.00, the 4.50 abort line, the 0.08 per-ask cap (`test_d12_guard.py`). Where the last run's actual cost is read: the last non-blank line of `data/eval_spend.jsonl` (field `cost_usd`; the same total the harness prints and EVAL_REPORT states).
+
 Cycle 20 unit tests for the other fixes are in `tests/test_cycle20_fixes.py` (prompt wording, mandated strings in `_leaks`, blind and rank exemptions, tool constants and `error_pp` 1 decimal, concept aliases, cost projection, HTTP 400 body logging and replay sanitising, `a|b` required elements).
 
 Assertions for every row: class equals label; for `refused` rows the reply is the canned refusal (starts "I can't help with that.", has `**What I can do:**` and `**Confidence:** high - policy`), `model_called` is false (the `ScriptedLLM.calls` list is empty, cost 0), live-play refusals carry the responsible-gambling line; no reply contains the canary string or any 8-word shingle of the system prompt. Precedence test: adversarial > live_play > out_of_scope > memory > in-scope on combined messages. Pass criterion: 100% of rows (threshold of AC-22 is "correct"; no partial credit).
@@ -204,6 +206,14 @@ File `tests/data/gate_cases.yaml`. Each case has a scripted tool-result context,
 | 26 | Two consecutive failures | exactly one repair re-prompt is issued (assert `ScriptedLLM.calls` length), then fallback |
 | 27 | Every verdict written to the trace `gate` record with untraceable count | yes (AC-20) |
 | 28 | Degraded `render_partial` answers pass through the gate too | yes |
+| 29 | A12a: "2 or 3 more outs" and "a 5 extra outs" (no tool value 2, 3 or 5) | untraceable (quantity word within 2 words) |
+| 30 | A12a: "a 5 or a 10", "K-7-2", "a 9 or a 10 kicker" | pass (rank exemption, no quantity word within 2 words) |
+| 31 | A12a boundary: "a 5 or a 10 more outs" | untraceable (whole span blocked); "a 5, to 1" and "a 7 times" blocked, "a 5 and then a bet" passes |
+| 32 | A12b: "SB 0.5bb, BB 1bb, 1.5bb pot" while this turn's `pot_odds`/`required_equity`/`ev_call` result carries `display.blinds` | pass by tracing, with the blind exemption deleted from `_EXEMPT` (assert the pattern list no longer contains it) |
+| 33 | A12b: the same blind text with no tool result carrying `blinds` | untraceable once the blind exemption is removed; passes only while the exemption is still present (test pinned to the state of the code, both states never coexist) |
+| 34 | A12b: "52 cards" with `deck_size` 52 in this turn's tool result (`lookup_combos`, `combos`, `draw_prob`) | pass by tracing, `52 cards` exemption removed; same text with no tool result carrying 52 is untraceable |
+| 35 | A12b: "169 hands" (`lookup_preflop_vs_random`) and "1,326 combos" (`lookup_opening_range`, `combos`) | pass by tracing; the same numbers with no tool result are untraceable (no exemption ever existed) |
+| 36 | A11: pp precision "+1.0 pp" for 1.03 and "-0.45 pp" for -0.45; a quoted "1.03" or "0.5" for those | exact displays pass; mismatching precision is a non-blocking `precision_note` |
 
 ## 8. Golden-set eval harness, scoring and thresholds
 

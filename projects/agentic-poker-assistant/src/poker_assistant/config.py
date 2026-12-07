@@ -187,13 +187,26 @@ def count_asks(golden_set_file: Path) -> int:
     return sum(1 + len(item.get("turns") or []) for item in items)
 
 
-def check_eval_budget(cfg: Config, asks: int | None = None) -> float:
-    """Worst case of one live run (asks x per-ask cap); raises when it exceeds the enforced abort line."""
+def check_eval_budget(cfg: Config, asks: int | None = None, ledger: Path | None = None) -> float:
+    """Run-level preflight (A10). Without a recorded live run: the worst case (asks x per-ask cap) must not exceed the
+    abort line, and that worst case is returned. With a ledger holding one or more runs: the run is allowed only when
+    the cumulative cap still has `remaining >= 3 x` the last run's actual cost (last non-blank line of the ledger);
+    the returned value is the worst case, for reporting. A corrupt ledger raises `BudgetExhausted` (never a reset).
+    Nothing here writes the ledger or calls the API."""
+    from .budget import BudgetExhausted, last_run_cost, spent_total   # budget imports Config from this module
     asks = count_asks(cfg.golden_set_file) if asks is None else asks
     worst = round(asks * cfg.cost_cap_usd, 6)
-    if worst > cfg.eval_cost_cap_usd:
-        raise ConfigError(f"{asks} asks x ${cfg.cost_cap_usd:.2f} = ${worst:.2f} exceeds the eval cap "
-                          f"${cfg.eval_cost_cap_usd:.2f}")
+    last = last_run_cost(ledger) if ledger is not None else None
+    if last is None:
+        if worst > cfg.eval_cost_cap_usd:
+            raise ConfigError(f"{asks} asks x ${cfg.cost_cap_usd:.2f} = ${worst:.2f} exceeds the eval cap "
+                              f"${cfg.eval_cost_cap_usd:.2f}")
+        return worst
+    remaining = round(cfg.eval_total_cap_usd - spent_total(ledger), 6)
+    need = round(3 * last, 6)
+    if remaining < need:
+        raise ConfigError(f"remaining ${remaining:.2f} of the ${cfg.eval_total_cap_usd:.2f} cumulative cap is below 3 x the "
+                          f"last run's cost (3 x ${last:.6f} = ${need:.6f}); no live run")
     return worst
 
 

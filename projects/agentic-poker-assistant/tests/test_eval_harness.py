@@ -48,6 +48,14 @@ def live_cfg(tmp_path, **kw):
     return with_overrides(CFG, trace_dir=tmp_path / "traces", eval_spend_file=tmp_path / "spend.jsonl", **kw)
 
 
+def seed_ledger(path, spent, last=0.01):
+    """A ledger of two earlier live runs totalling `spent`, the last costing `last` (so A10's 3 x last-cost rule does not
+    refuse a run that the per-call guard tests need to start)."""
+    rows = [{"run_id": "old0", "date": "d", "asks": 54, "cost_usd": round(spent - last, 6)},
+            {"run_id": "old", "date": "d", "asks": 54, "cost_usd": last}]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
 def write_golden(tmp_path, items):
     p = tmp_path / "golden.yaml"
     p.write_text(yaml.safe_dump(items), encoding="utf-8")
@@ -262,7 +270,7 @@ def test_preflight_ledger_rules_abort_line_warning_and_exhaustion(tmp_path):
     ledger = cfg.eval_spend_file
     pf = harness.preflight(cfg, 54, live=True)
     assert pf.abort_line_usd == 4.5 and pf.spent_usd == 0 and pf.warnings == ()
-    ledger.write_text(json.dumps({"run_id": "a", "date": "d", "asks": 54, "cost_usd": 3.5}) + "\n")
+    seed_ledger(ledger, 3.5)
     pf = harness.preflight(cfg, 54, live=True)
     assert (pf.abort_line_usd, pf.spent_usd, pf.remaining_usd) == (1.5, 3.5, 1.5)
     assert len(pf.warnings) == 1 and "may abort early" in pf.warnings[0]
@@ -306,14 +314,14 @@ def heavy_flat_llm():
 
 def test_live_run_aborts_before_the_cumulative_cap_can_be_passed_and_books_the_actual_cost(tmp_path):
     cfg = live_cfg(tmp_path)
-    cfg.eval_spend_file.write_text(json.dumps({"run_id": "old", "date": "d", "asks": 54, "cost_usd": 4.00}) + "\n")
+    seed_ledger(cfg.eval_spend_file, 4.00)
     logs: list[str] = []
     run = run_eval(cfg, "live", approved=True, llm=heavy_flat_llm(), run_id="r1", today="2026-12-06", log=logs.append)
     assert run.aborted and "cost abort" in run.aborted and run.verdict == "BLOCK" and run.not_run
     assert run.cost_usd > 0 and 4.00 + run.cost_usd <= 5.00                      # the pre-ask check keeps the total under
     assert run.cost_usd + cfg.cost_cap_usd > 1.00 or run.asks_run < 54            # stopped because one more ask could pass
     lines = [json.loads(ln) for ln in cfg.eval_spend_file.read_text().splitlines()]
-    assert [ln["run_id"] for ln in lines] == ["old", "r1"] and lines[-1]["cost_usd"] == run.cost_usd
+    assert [ln["run_id"] for ln in lines] == ["old0", "old", "r1"] and lines[-1]["cost_usd"] == run.cost_usd
     assert lines[-1]["asks"] == run.asks_run and set(lines[-1]) == {"run_id", "date", "asks", "cost_usd"}
     assert any("preflight WARNING" in ln for ln in logs) and any("ABORT" in ln for ln in logs)
     assert "Cumulative live spend including this run" in harness.render_report(run)

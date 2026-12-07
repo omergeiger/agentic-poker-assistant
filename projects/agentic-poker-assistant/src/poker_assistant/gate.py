@@ -25,6 +25,8 @@ LOW_CONFIDENCE = "low - some figures could not be verified"
 # -- number extraction ---------------------------------------------------------------------------------------------
 
 _BACKTICK = re.compile(r"`[^`]*`")
+# A12a: a numeric rank is not exempt when a digit, ".digit", "%" or ":" follows, or a quantity word comes within 2 words
+_RANK_AHEAD = r"(?!\d|\.\d|%|:|(?:[\s,;]+\w+){0,2}?[\s,;]*(?:outs?|combos?|cards?|bb|pp|to 1|percent|times)\b)"
 _EXEMPT = [re.compile(p, flags) for p, flags in (
     (r"\b[2-9][- ]?card\b", re.I),                       # 5-card, 7 card, 2-card hand-size labels
     (r"\b[2-9]card\b", re.I),                            # 5card / 7card enum spellings
@@ -36,14 +38,10 @@ _EXEMPT = [re.compile(p, flags) for p, flags in (
     (r"\b(?:[2-9TJQKA][cdhs])+\b", 0),                   # cards: Ah, 7h, KhQh
     (r"\b[AKQJT][2-9TJQKA][so]?\b", 0),                  # AK, AKs, A9o, T9s
     (r"\b[2-9][2-9TJQKA][so]\b", 0),                     # 87s, 76o, 22s
-    # blind amounts (definitional constants of the 6-max 100bb game: SB 0.5bb, BB 1bb, 1.5bb in the pot before action)
-    (r"\b(?:0\.5|1\.5|1)\s?bb\b", re.I),                # 0.5bb, 1bb, 1.5bb
-    (r"\b(?:sb|bb|blinds?|small blind|big blind)\b\W{0,3}(?:(?:of|is|are|at|post(?:s|ed)?)\s+)?(?:0\.5|1\.5|1)\b(?![.\d]*\d|%|:|\s?(?:outs?|combos?|cards?|pp)\b)", re.I),
-    (r"\b52[- ]cards?\b", re.I),                        # deck size as a label
     # card ranks written as numerals: "K-7-2", "K72", "a 5 or a 10", "9 or 10" (not before a quantity noun or unit)
     (r"\b[AKQJT](?:-?(?:10|[2-9TJQKA])){1,}[so]?\b", 0),
-    (r"\b(?:a|an)\s+(?:10|[2-9])\b(?!\d|\.\d|%|:|\s?(?:outs?|combos?|cards?|bb|pp|to 1|percent|times)\b)", re.I),
-    (r"\b(?:10|[2-9])\s+or\s+(?:a\s+)?(?:10|[2-9])\b(?!\d|\.\d|%|:|\s?(?:outs?|combos?|cards?|bb|pp|to 1|percent|times)\b)", re.I),
+    (r"\b(?:10|[2-9])\s+or\s+(?:a\s+)?(?:10|[2-9])\b" + _RANK_AHEAD, re.I),
+    (r"\b(?:a|an)\s+(?:10|[2-9])\b(?!\s+or\s+(?:a\s+)?(?:10|[2-9])\b)" + _RANK_AHEAD, re.I),
     (r"\b10[cdhs]\b", 0),                               # 10s
 )]
 _NUMBER = re.compile(r"(?P<ratio>\d+(?:\.\d+)?):1\b|(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)")
@@ -125,9 +123,10 @@ def _matches(tok: NumberToken, allowed: list[tuple[Decimal, bool]]) -> bool:
 
 
 def _precision_note(tok: NumberToken) -> str | None:
-    """Non-blocking: percentages use 1 decimal, 2 below 1%; ratios 1 decimal (D-2)."""
+    """Non-blocking: percentages and percentage points use 1 decimal, 2 below 1; ratios 1 decimal (D-2, A11)."""
     if tok.pp:
-        return None
+        expected = 2 if tok.value < 1 else 1
+        return None if tok.decimals == expected else f"{tok.text} pp should have {expected} decimal(s)"
     if tok.percent:
         expected = 2 if tok.value < 1 else 1
     elif tok.ratio:

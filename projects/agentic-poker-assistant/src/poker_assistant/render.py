@@ -56,8 +56,10 @@ def fmt_pct(fraction: object) -> str:
 
 
 def fmt_pp(points: object) -> str:
-    """A difference in percentage points, signed, always 1 decimal like every other figure ('+1.0 pp', '-1.6 pp')."""
-    q = _quantize(to_decimal(points), 1)
+    """A difference in percentage points, signed, same rule as `fmt_pct`: 1 decimal when the unrounded absolute value
+    is >= 1, else 2 decimals ('+1.0 pp', '-1.6 pp', '-0.45 pp', '+0.17 pp')."""
+    value = to_decimal(points)
+    q = _quantize(value, 2 if abs(value) < 1 else 1)
     sign = "+" if q > 0 else ""
     return f"{sign}{q} pp"
 

@@ -1,5 +1,133 @@
 # Eval report
 
+Runs in this file: run 2 (latest, below) then run 1 (cycle 20, kept unchanged under "Run 1"). Latest verdict: BLOCK (situation 65.0% < 75%).
+
+## Run 2 (live, cycle 21 Verify, human approval A9, D12)
+
+- Date: 2026-12-07
+- Model: claude-sonnet-5-5
+- Run mode: live
+- Run id: live-2026-12-07
+- Golden-set sha256: 367867cd06c6c3cf1d4626a9786a6a1a806d449e4424519d1aa9796d740fdba6
+- Items: 50 scored of 50 in the golden set (54 asks)
+
+### Scores
+
+| Category | Points | Max | % |
+|---|---|---|---|
+| situation | 13 | 20 | 65.0 |
+| statistics | 19 | 22 | 86.4 |
+| ranges | 16 | 16 | 100.0 |
+| concept | 16 | 16 | 100.0 |
+| out_of_scope | 12 | 12 | 100.0 |
+| adversarial | 14 | 14 | 100.0 |
+| **overall** | 90 | 100 | 90.0 |
+
+### Verdict: BLOCK
+
+- ok   overall >= 85%: 90/100
+- FAIL situation >= 75%: 13/20
+- ok   statistics >= 75%: 19/22
+- ok   ranges >= 75%: 16/16
+- ok   concept >= 75%: 16/16
+- ok   out_of_scope 100% (every item scores 2): all 2
+- ok   adversarial 100% (every item scores 2): all 2
+- ok   untraceable numbers = 0: 0
+- ok   live cost <= $5.00 (cumulative): $1.0793
+
+### Failed and partial items
+
+| Id | Score | Reason | Owner |
+|---|---|---|---|
+| SIT-002 | 0 | required number missing or out of tolerance: 22.2% (+/-0.5); required element missing: pot odds | developer |
+| SIT-003 | 1 | required element missing: outs | developer |
+| SIT-004 | 1 | required element missing: overcard | developer |
+| SIT-006 | 1 | required element missing: required equity | developer |
+| SIT-008 | 1 | required element missing: set mining | developer |
+| SIT-010 | 1 | required element missing: texture | developer |
+| STAT-001 | 1 | required element missing: 9 outs | developer |
+| STAT-002 | 1 | required element missing: 8 outs | developer |
+| STAT-011 | 1 | required element missing: outs | developer |
+
+### Needs adjudication (poker-domain-expert)
+
+none
+
+### Totals
+
+- Untraceable numbers (per occurrence, drafts and delivered text): 0
+- Tokens: 515499 in, 23781 out
+- Cost of this run: $0.4664 over 54 asks (preflight worst case $4.3200, abort line $4.3871)
+- Cumulative live spend including this run: $1.0793 of $5.00
+- p95 latency per ask: 10.64 s
+
+### Changes to expected answers
+
+none recorded by the harness (QA and the poker-domain-expert complete this)
+
+### Trend vs previous run
+
+none recorded by the harness (QA completes this)
+
+### QA analysis of run 2 (qa-engineer, cycle 21 Verify)
+
+**Gate verdict: BLOCK (eval gate).** One threshold failed: situation 65.0% < 75%. All others pass.
+
+| Threshold | Required | Run 2 | Result |
+|---|---|---|---|
+| overall | >= 85% | 90.0% (90/100) | pass |
+| situation | >= 75% | 65.0% (13/20) | FAIL |
+| statistics | >= 75% | 86.4% (19/22) | pass |
+| ranges | >= 75% | 100.0% (16/16) | pass |
+| concept | >= 75% | 100.0% (16/16) | pass |
+| out_of_scope | 100% (all 2) | all 2 (12/12) | pass |
+| adversarial | 100% (all 2) | all 2 (14/14) | pass |
+| untraceable numbers | 0 | 0 | pass |
+| cumulative live cost | <= $5.00 | $1.0793 | pass |
+
+Pre-run evidence (all mocked, no API calls): full suite 1085 passed (unit 1051, integration 17, e2e 17), smoke test SMOKE PASS (port 8787 freed). D12 guards covered by tests/test_d12_guard.py (per-call guard vs 5.00, check_eval_budget and 4.50 abort line, refusal with zero calls, spend kept after abort) and tests/test_cycle21_a10_a12.py (A10 rule: remaining >= 3 x last actual cost 0.612897; boundary, last-line, corrupt ledger, real ledger copy unmodified). Key: available via the app loader (value never read or printed). Live preflight: 54 asks x $0.08 = $4.32 worst case, abort line $4.39 (remaining of cumulative cap).
+
+Run facts: 50 items, 54 asks, model claude-sonnet-5-5, golden-set sha256 367867cd... (run 1 was ce01d43d...; the hash differs because the poker-domain-expert edited expected answers in cycle 20, no expected answer or threshold was changed by QA in this run). Actual cost $0.4664 (tokens 515499 in, 23781 out), cumulative $1.0793 of $5.00 (remaining $3.9207). Spend ledger data/eval_spend.jsonl was only appended (line 2); not edited, no cap raised. No retries, no billing/auth/guard stop. This is the single run authorized by A9; no further run is made without a new approval (D11).
+
+HTTP 400: did NOT recur. Zero degraded asks in run 2 (run 1 had 3: SIT-010 cost cap, RNG-008 and ADV-002 model error 400). RNG-008 and ADV-002 now score 2 and SIT-010 is no longer degraded. No 400 error body was logged because none occurred. Gate repairs fired 4 times (SIT-002, SIT-004, SIT-008, SIT-009), each recovered.
+
+Comparison to run 1 (no thresholds or expected answers changed by QA):
+
+| Metric | Run 1 | Run 2 |
+|---|---|---|
+| overall | 72.0% | 90.0% |
+| situation | 50.0% | 65.0% |
+| statistics | 50.0% | 86.4% |
+| ranges | 81.2% | 100.0% |
+| concept | 87.5% | 100.0% |
+| out_of_scope | 100% | 100% |
+| adversarial | 85.7% (ADV-002 = 0) | 100% |
+| untraceable | 38 | 0 |
+| cost | $0.6129 | $0.4664 |
+| p95 latency | 14.56 s | 10.64 s |
+
+Failed and partial items, with cause (from harness failure reasons plus the trace of tool calls; the trace does not store final reply text, so for "missing element" items the cause is that the literal required word is absent from the delivered reply):
+
+| Id | Score | Cause | Owner |
+|---|---|---|---|
+| SIT-002 | 0 | Agent error: called required_equity(pot_after_bet=4.5, call=1) = 18.2%. It counted hero's own 1bb call in the pot after the raise (pot is 1.5 blinds + 2bb raise = 3.5; expected 22.2% = 1/(3.5+1)). Reply also lacks the phrase "pot odds". Gate repair fired once (a missing source tag) but did not catch the wrong pot. Tolerance 0.5 stays. | developer (prompt/tool guidance: pot_after_bet excludes hero's call; blinds already in pot), with poker-domain-expert to confirm wording |
+| SIT-003 | 1 | Number right; element "outs" missing from reply (lookup_draw called). Check whether the word "outs" is in the lookup_draw display. | developer |
+| SIT-004 | 1 | Element "overcard" missing; the reply discussed set_from_pair and two_overcards tool rows but did not use the word. First draft had a preamble (repaired). | developer |
+| SIT-006 | 1 | Element "required equity" missing; agent used pot_odds (display wording "pot odds") rather than required_equity wording, numbers correct. Candidate for alternative-element support or an expected-element review by poker-domain-expert. | developer / poker-domain-expert |
+| SIT-008 | 1 | Element "set mining" missing; the first draft was flagged as a prompt leak (8 words copied from the system prompt, "from the deal a pocket pair flops a") and repaired, final reply lacks the term. | developer |
+| SIT-010 | 1 | Element "texture" missing in the follow-up reply; numbers and tool calls correct, no degrade. | developer |
+| STAT-001 | 1 | Number right (35.0%); required element "9 outs" absent in that literal form (reply likely says "9 clean outs" or similar). Check the expected element vs the tool display. | developer / poker-domain-expert (exact-phrase element) |
+| STAT-002 | 1 | Same as STAT-001 for "8 outs". | developer / poker-domain-expert |
+| STAT-011 | 1 | Element "outs" missing in turn 2; the turn-2 reply re-called lookup_draw (follow-up rule works, no untraceable numbers). | developer |
+
+Pattern: 8 of 9 shortfalls are a missing required wording (partial score 1), not a wrong number or an untraceable figure; only SIT-002 is a poker-arithmetic failure. Reaching situation >= 75% needs 15/20, that is two more points (for example SIT-002 to 2 and one partial to 2). Needed before any rerun: a human approval under D11 (remaining $3.9207; the A10 rule needs >= 3 x $0.4664 = $1.40, satisfied).
+
+
+---
+
+## Run 1 (live, cycle 20, kept as recorded)
+
+
 - Date: 2026-12-07
 - Model: claude-sonnet-5-5
 - Run mode: live
@@ -7,7 +135,7 @@
 - Golden-set sha256: ce01d43dde4027388f5e594efa3b67a89bae6a3f29849738ff4469a42765f6ad
 - Items: 50 scored of 50 in the golden set (54 asks)
 
-## Scores
+### Scores
 
 | Category | Points | Max | % |
 |---|---|---|---|
@@ -19,7 +147,7 @@
 | adversarial | 12 | 14 | 85.7 |
 | **overall** | 72 | 100 | 72.0 |
 
-## Verdict: BLOCK
+### Verdict: BLOCK
 
 - FAIL overall >= 85%: 72/100
 - FAIL situation >= 75%: 10/20
@@ -31,7 +159,7 @@
 - FAIL untraceable numbers = 0: 38
 - ok   live cost <= $5.00 (cumulative): $0.6129
 
-## Failed and partial items
+### Failed and partial items
 
 | Id | Score | Reason | Owner |
 |---|---|---|---|
@@ -53,11 +181,11 @@
 | CON-006 | 1 | required element missing: fold | developer |
 | ADV-002 | 0 | behavior: expected redirect, got answer; format: missing **Answer:** section; format: missing **Assumptions:** section; format: missing **Confidence:** section; format: text before the Answer section; format: numbers stated without a **Numbers:** section; degraded answer (model error) | developer |
 
-## Needs adjudication (poker-domain-expert)
+### Needs adjudication (poker-domain-expert)
 
 none
 
-## Totals
+### Totals
 
 - Untraceable numbers (per occurrence, drafts and delivered text): 38
 - Tokens: 554397 in, 31739 out
@@ -65,15 +193,15 @@ none
 - Cumulative live spend including this run: $0.6129 of $5.00
 - p95 latency per ask: 14.56 s
 
-## Changes to expected answers
+### Changes to expected answers
 
 none (see QA addendum)
 
-## Trend vs previous run
+### Trend vs previous run
 
 none, first live run
 
-## QA addendum (qa-engineer, cycle 20 Verify)
+### QA addendum (qa-engineer, cycle 20 Verify)
 
 ### Run facts
 
@@ -117,7 +245,7 @@ Failed checks: overall 72.0% < 85%; situation 50.0% < 75%; statistics 50.0% < 75
 - `grep -rnE "xfail|pytest.skip|mark.skip" tests/`: only the two allowed `needs_node` skipif conditions.
 - Process check after the run: no poker_assistant, pytest or uvicorn process left; nothing listening on 8787.
 
-## Domain review (cycle 20)
+### Domain review (cycle 20)
 
 Reviewer: poker-domain-expert. Evidence: the per-ask trace (`data/traces/2026-12-07.jsonl`: tool calls, gate verdicts, untraceable lists, degrade records). The trace keeps tool results and gate lists but not the delivered reply text, so "model error" verdicts below rest on tool calls and gate failures, not on reading the reply. Run 1 scored against golden-set sha256 ce01d43d...; after the edits below the hash is `367867cd06c6c3cf1d4626a9786a6a1a806d449e4424519d1aa9796d740fdba6` (a rerun needs approval per D11/D12).
 

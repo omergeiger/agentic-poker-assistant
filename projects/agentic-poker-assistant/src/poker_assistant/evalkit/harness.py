@@ -126,17 +126,19 @@ class Preflight:
 
 
 def preflight(cfg: Config, asks: int, live: bool, ledger: Path | None = None) -> Preflight:
-    """Refuse when asks x per-ask cap exceeds the run cap (4.50) or, live, when the cumulative cap is used up."""
-    try:
-        worst = check_eval_budget(cfg, asks)
-    except ConfigError as e:
-        raise PreflightError(f"preflight refused: {e}") from None
+    """Refuse when asks x per-ask cap exceeds the run cap (4.50) on a first run, or, live with a recorded run, when the
+    cumulative remainder is below 3 x the last run's cost (A10), or when the cumulative cap is used up."""
     if not live:
+        try:
+            worst = check_eval_budget(cfg, asks)
+        except ConfigError as e:
+            raise PreflightError(f"preflight refused: {e}") from None
         return Preflight(asks, cfg.cost_cap_usd, worst, cfg.eval_cost_cap_usd, 0.0, cfg.eval_total_cap_usd, False)
     ledger = Path(ledger or cfg.eval_spend_file)
     try:
-        line = eval_abort_line(cfg, ledger)
-    except BudgetExhausted as e:
+        line = eval_abort_line(cfg, ledger)                # raises when the cumulative cap is used up or the ledger is corrupt
+        worst = check_eval_budget(cfg, asks, ledger)      # A10: 3 x last actual cost once a live run is recorded
+    except (ConfigError, BudgetExhausted) as e:
         raise PreflightError(f"preflight refused: {e}") from None
     spent = spent_total(ledger)
     remaining = round(cfg.eval_total_cap_usd - spent, 6)

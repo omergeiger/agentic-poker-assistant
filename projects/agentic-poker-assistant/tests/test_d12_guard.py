@@ -24,7 +24,8 @@ def ledger_lines(cfg):
 
 
 def seed(cfg, spent):
-    cfg.eval_spend_file.write_text(json.dumps({"run_id": "old", "date": "d", "asks": 54, "cost_usd": spent}) + "\n")
+    """Earlier spend `spent` in total, the last run costing only 0.01 so the A10 3 x last-cost rule lets the run start."""
+    H.seed_ledger(cfg.eval_spend_file, spent)
 
 
 # -- (a) per-call guard against recorded spend + worst-case cost -------------------------------------------------------
@@ -51,7 +52,7 @@ def test_a_remaining_budget_below_one_worst_case_ask_refuses_every_call_hard_sto
     run = run_eval(cfg, "live", approved=True, llm=llm, run_id="r", today="2026-12-07")
     assert llm.calls == [] and run.asks_run == 0 and run.cost_usd == 0 and run.verdict == "BLOCK"
     assert run.aborted.startswith("cost abort") and len(run.not_run) == 50
-    assert [ln["run_id"] for ln in ledger_lines(cfg)] == ["old", "r"]
+    assert [ln["run_id"] for ln in ledger_lines(cfg)] == ["old0", "old", "r"]
 
 
 def test_a_guard_is_a_hard_stop_not_a_warning_the_run_cannot_continue_past_it(tmp_path):
@@ -155,7 +156,7 @@ def test_c_spend_recorded_before_an_abort_is_kept_and_the_aborted_run_is_added(t
     assert run.aborted and run.cost_usd > 0
     text = cfg.eval_spend_file.read_text()
     assert text.startswith(before)                                                 # earlier spend preserved byte for byte
-    assert [ln["run_id"] for ln in ledger_lines(cfg)] == ["old", "r1"]
+    assert [ln["run_id"] for ln in ledger_lines(cfg)] == ["old0", "old", "r1"]
     assert spent_total(cfg.eval_spend_file) == pytest.approx(4.00 + run.cost_usd)
 
 
