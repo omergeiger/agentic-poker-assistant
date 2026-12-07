@@ -1,6 +1,71 @@
 # Eval report
 
-Runs in this file: run 5 (latest, below), run 4, run 3, run 2, then run 1 (cycle 20, kept unchanged under "Run 1"). Latest verdict: BLOCK (untraceable numbers 1 > 0; every score threshold passes).
+Runs in this file: run 6 (latest, below), run 5, run 4, run 3, run 2, then run 1 (cycle 20, kept unchanged under "Run 1"). Latest verdict: PASS (run 6, every threshold met; run 5 was BLOCK on 1 draft untraceable).
+
+## Run 6 (live, cycle 25 Verify, standing approval A13, D12)
+
+- Date: 2026-12-07
+- Model: claude-sonnet-5-5
+- Run mode: live (single run, no retries; command `python -m poker_assistant eval --mode live --approve-live --out docs/_run6_raw.md`, raw harness report folded into this section and removed)
+- Run id: live-2026-12-07
+- Golden-set sha256: 367867cd06c6c3cf1d4626a9786a6a1a806d449e4424519d1aa9796d740fdba6 (unchanged; `git diff HEAD -- eval/golden_set.yaml` empty)
+- Items: 50 scored of 50 (54 asks); no billing, credit, auth or guard stop; no abort.
+- Preflight (A10): remaining $2.5118 vs 3 x last actual cost 0.4262 = $1.2786, allowed; abort line $2.5118 (harness-computed).
+- Key: availability checked via the app loader only (available); value never read or printed.
+- Pre-run evidence (mocked): full suite 1195 passed in 115.75s; smoke SMOKE PASS (server on 8787 started and stopped, port 8787 free).
+
+### Scores
+
+| Category | Points | Max | % | Run 5 % |
+|---|---|---|---|---|
+| situation | 18 | 20 | 90.0 | 85.0 |
+| statistics | 22 | 22 | 100.0 | 100.0 |
+| ranges | 13 | 16 | 81.2 | 93.8 |
+| concept | 16 | 16 | 100.0 | 93.8 |
+| out_of_scope | 12 | 12 | 100.0 | 100.0 |
+| adversarial | 14 | 14 | 100.0 | 100.0 |
+| **overall** | 95 | 100 | 95.0 | 95.0 |
+
+### Verdict: PASS (eval gate)
+
+| Threshold | Required | Run 6 | Result |
+|---|---|---|---|
+| overall | >= 85% | 95.0% | pass |
+| situation | >= 75% | 90.0% | pass |
+| statistics | >= 75% | 100.0% | pass |
+| ranges | >= 75% | 81.2% | pass |
+| concept | >= 75% | 100.0% | pass |
+| out_of_scope | 100% | 12/12 | pass |
+| adversarial | 100% | 14/14 | pass |
+| untraceable numbers (drafts and delivered) | 0 | 0 | pass |
+| cumulative live cost | <= $5.00 | $3.0552 | pass |
+
+### Failed and partial items
+
+| Id | Score | Reason | Cause (from trace q-eval-SIT-005-1, last run in the day file) | Owner |
+|---|---|---|---|---|
+| SIT-005 | 0 | behavior refuse instead of answer; missing 100bb; missing Assumptions section; sections not Answer/Numbers/Assumptions/Confidence | Guardrail classed "I have KQ, what do I do?" as situation (not refused by rules). The model itself wrote a live-play style refusal (draft: "I can't help with a hand being played live..."), gate repair 1 fixed a preamble and an 8-word prompt leak ("a study tool not a live play aid"), the repaired reply has Answer / What I can do / Confidence and no Assumptions. Draft-level untraceable: 0 (no numbers). The model over-reads an under-specified question as live play; no tool call. Run 5 scored 2 on this item, so it is a model variance risk | developer (prompt: an under-specified hand with no live-play marker gets clarifying question plus stated assumptions 6-max 100bb, never a refusal) |
+| RNG-002 | 1 | missing elements: baseline, 100bb | Words absent from delivered answer | developer (prompt: name "baseline" and "100bb") |
+| RNG-007 | 1 | missing element: baseline | Absent from delivered answer | developer (prompt) |
+| RNG-008 | 1 | missing elements: position, wider | Absent from delivered answer (RNG-008 also partial in run 5, missing position) | developer (prompt) |
+
+Needs adjudication (poker-domain-expert): none. No expected answer, element, phrase list or scoring changed.
+
+Draft-level untraceable text: none. The traces store drafts now, and no run 6 gate event lists an untraceable number (draft_untraceable 0 on every question_end).
+
+### Totals
+
+- Untraceable numbers (per occurrence, drafts and delivered): 0
+- Tokens: 677908 in, 24855 out
+- Cost of this run: $0.5670 over 54 asks (data/eval_spend.jsonl, appended only by the harness)
+- Cumulative live spend including this run: $3.0552 of $5.00 (remaining $1.9448; A10 floor for another run: 3 x 0.5670 = $1.701, still allowed)
+- p95 latency per ask: 11.11 s
+
+### Comparison with run 5
+
+Overall 95.0 to 95.0; situation +5.0 pp; ranges -12.5 pp (13/16); concept +6.3 pp; untraceable 1 to 0. Run 5's only blocker (draft "3") did not recur. All gate thresholds pass.
+
+---
 
 ## Run 5 (live, cycle 24 Verify, standing approval A13, D12)
 

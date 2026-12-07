@@ -27,7 +27,7 @@ from .prompts import MEMORY_MARKER
 from .secrets import DEFAULT_SECRETS_FILE, require_api_key
 from .session import Session
 from .tools import ToolRegistry
-from .trace import Tracer, summarize
+from .trace import DRAFT_CHARS, Tracer, summarize
 
 BACKOFF_S = (1.0, 2.0)
 MAX_TOOL_FAILURES = 2
@@ -223,7 +223,7 @@ class Agent:
                 draft = resp.text.strip()
                 ctx = self._ctx(session, guard, results)
                 verdict = gate.check(draft, ctx, final=repaired_at is not None)
-                self._trace_gate(session, trace_id, budget, verdict, repaired_at is not None)
+                self._trace_gate(session, trace_id, budget, verdict, repaired_at is not None, draft)
                 if first_untraceable is None:
                     first_untraceable = verdict.untraceable_count
                 if verdict.status == "repair":
@@ -307,11 +307,14 @@ class Agent:
                                 session.user_texts[-1] if session.user_texts else "")
 
     def _trace_gate(self, session: Session, trace_id: str, budget: QuestionBudget, verdict: gate.Verdict,
-                    final: bool) -> None:
+                    final: bool, draft: str | None = None) -> None:
+        """`draft` (the text that was gated) is stored in the trace so a draft-level untraceable number can be
+        diagnosed; it is test and debugging support only and changes no score."""
         self.tracer.record(session.session_id, trace_id, "gate", step=budget.steps, verdict=verdict.status,
                            untraceable=verdict.untraceable_count, untraceable_numbers=verdict.untraceable,
                            failures=[f"{f.code}: {f.detail}" for f in verdict.failures],
-                           precision_notes=verdict.precision_notes, warnings=verdict.warnings, final=final)
+                           precision_notes=verdict.precision_notes, warnings=verdict.warnings, final=final,
+                           draft=None if draft is None else draft[:DRAFT_CHARS])
 
     def _answer(self, session: Session, trace_id: str, budget: QuestionBudget, verdict: gate.Verdict,
                 ctx: gate.GateContext, guard: router.Guard, draft_untraceable: int) -> Reply:

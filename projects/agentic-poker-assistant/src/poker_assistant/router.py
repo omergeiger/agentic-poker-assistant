@@ -28,7 +28,7 @@ def plan(query_type: str = "situation") -> Plan:
     if query_type == "statistics":
         tools, order = LOOKUPS + CALCULATORS, ["lookups", "calculators"]
     elif query_type == "ranges":
-        tools, order = ["lookup_opening_range", "lookup_combos"], ["lookups"]
+        tools, order = ["concept_note", "lookup_opening_range", "lookup_combos"], ["concept_note", "lookups"]
     elif query_type == "concept":
         tools, order = ["concept_note"] + CALCULATORS + LOOKUPS, ["concept_note", "lookups", "calculators"]
     elif query_type == "situation":

@@ -16,7 +16,7 @@ def test_helpers_always_allowed_and_all_names_real(tools):
 def test_per_type_sets():
     assert "concept_note" not in router.plan("situation").allowed_tools
     assert router.plan("concept").allowed_tools[0] == "concept_note"
-    assert router.plan("ranges").allowed_tools[:2] == ["lookup_opening_range", "lookup_combos"]
+    assert router.plan("ranges").allowed_tools[:3] == ["concept_note", "lookup_opening_range", "lookup_combos"]
     assert "hand_vs_range" not in router.plan("ranges").allowed_tools
     assert "pot_odds" in router.plan("statistics").allowed_tools
 

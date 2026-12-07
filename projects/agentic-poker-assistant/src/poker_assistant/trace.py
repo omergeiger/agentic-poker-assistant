@@ -10,6 +10,7 @@ from typing import Any, Callable
 KEY_PATTERN = re.compile(r"sk-ant-[A-Za-z0-9_-]+")
 REDACTED = "[REDACTED]"
 RESULT_SUMMARY_CHARS = 200
+DRAFT_CHARS = 4000
 
 
 def redact(value: Any, secret: str | None = None) -> Any:

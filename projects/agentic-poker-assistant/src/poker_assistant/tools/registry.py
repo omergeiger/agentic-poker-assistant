@@ -48,7 +48,7 @@ class ToolRegistry:
         specs = [
             spec("lookup_preflop_vs_random", "Equity of a starting hand class against one random hand (table).",
                  {"hand": _HAND}, ["hand"], lambda hand: tables.lookup_preflop_vs_random(store, hand)),
-            spec("lookup_headsup_matchup", "Suit-averaged preflop equity of one of 26 stored hand-class matchups; order of the two hands does not matter.",
+            spec("lookup_headsup_matchup", "Suit-averaged preflop equity of one of 26 stored hand-class matchups (common pairs vs ace-high hands, e.g. QQ vs AKs); order does not matter. Only those pairs exist: for any other two hand classes call hand_vs_hand instead.",
                  {"hand_a": _HAND, "hand_b": _HAND}, ["hand_a", "hand_b"],
                  lambda hand_a, hand_b: tables.lookup_headsup_matchup(store, hand_a, hand_b)),
             spec("lookup_hand_category", "Probability of poker hand categories for 5-card or 7-card hands (table).",
@@ -102,8 +102,9 @@ class ToolRegistry:
                  {"key": {"type": "string", "enum": local.PREFERENCE_KEYS}, "value": {"type": "string", "maxLength": 60}},
                  ["key", "value"], local.note_preference),
             spec("update_hand_state", "Record the hand being discussed so follow-up questions can reuse it (not a source of poker numbers). "
-                 "hero_cards and board take exact cards with suits, like AcKd or Ks7d2c; if the suits are not known "
-                 "(pocket jacks, A 8 3 rainbow) leave those fields out and put the description in action or assumptions.",
+                 "hero_cards and board take exact cards with suits, like AcKd or Ks7d2c (a hand class such as AJs or QQ is "
+                 "also accepted and stored as hero_hand); if the suits are not known (A 8 3 rainbow) leave board out "
+                 "and put the description in action or assumptions. stack_bb is a plain number like 100.",
                  {"position": {"type": "string"}, "stack_bb": {"type": "string"}, "action": {"type": "string"},
                   "hero_cards": {"type": "string"}, "board": {"type": "string"}, "assumptions": {"type": "string"}}, [],
                  local.update_hand_state),

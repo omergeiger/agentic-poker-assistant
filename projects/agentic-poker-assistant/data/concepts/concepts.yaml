@@ -36,7 +36,7 @@
 - id: value_bluff_semi_bluff
   name: Value bet, bluff and semi-bluff
   definition: A value bet wants worse hands to call, a bluff wants better hands to fold, and a semi-bluff bets a draw that can improve if called.
-  when_it_matters: When choosing whether and how to bet; a semi-bluff wins in two ways, by folds and by hitting.
+  when_it_matters: When choosing whether and how to bet; a semi-bluff wins in two ways, through fold equity when the opponent folds and through its own equity when called and the draw hits.
 - id: fold_equity
   name: Fold equity
   definition: The chance that the opponent folds to your bet, which adds profit on top of your equity when called.

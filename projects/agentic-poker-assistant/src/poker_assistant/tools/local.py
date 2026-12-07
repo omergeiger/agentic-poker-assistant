@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from ..cards import CardError, parse_cards
+from ..cards import CardError, is_class_text, normalize_hand, parse_cards
 from .envelope import ToolInvalidInput, ok, tool_source
 
 PREFERENCE_KEYS = ["game", "stakes", "answer_length", "experience"]
@@ -51,7 +51,9 @@ def update_hand_state(position: str | None = None, stack_bb: object = None, acti
             raise ToolInvalidInput("stack_bb must be a plain number of big blinds, e.g. 100")
         state["stack_bb"] = str(stack_bb).strip()
     try:
-        if hero_cards is not None and str(hero_cards).strip():
+        if hero_cards is not None and str(hero_cards).strip() and is_class_text(hero_cards):
+            state["hero_hand"] = normalize_hand(hero_cards)      # a hand class (AJs, QQ): suits unknown, kept as a label
+        elif hero_cards is not None and str(hero_cards).strip():
             cards = parse_cards(hero_cards)
             if len(cards) != 2:
                 raise ToolInvalidInput("hero_cards must be exactly 2 cards, e.g. AsKh")

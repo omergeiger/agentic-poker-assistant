@@ -37,6 +37,9 @@ ALIASES = {
     "3_bet": "three_bet_four_bet", "4_bet": "three_bet_four_bet", "3bet": "three_bet_four_bet",
     "4bet": "three_bet_four_bet", "three_bet": "three_bet_four_bet", "four_bet": "three_bet_four_bet",
     "c_bet": "continuation_bet", "cbet": "continuation_bet", "set_mine": "set_mining",
+    "semi_bluff": "value_bluff_semi_bluff", "semibluff": "value_bluff_semi_bluff", "semi_bluffing": "value_bluff_semi_bluff",
+    "bluff": "value_bluff_semi_bluff", "value_bet": "value_bluff_semi_bluff", "value_bluff": "value_bluff_semi_bluff",
+    "equity": "equity_realization", "set_mining_implied_odds": "set_mining",
 }
 
 

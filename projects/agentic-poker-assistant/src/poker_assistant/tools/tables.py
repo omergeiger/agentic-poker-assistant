@@ -120,7 +120,7 @@ def lookup_headsup_matchup(store: TableStore, hand_a: str, hand_b: str) -> dict:
         stored = next((r for r in rows if r["hand_a"] == b and r["hand_b"] == a), None)
         swapped = stored is not None
     if stored is None:
-        raise ToolNotFound(f"no stored matchup for {a} vs {b}; use hand_vs_hand for other pairs",
+        raise ToolNotFound(f"no stored matchup for {a} vs {b}; use hand_vs_hand for other pairs of hand classes",
                            [f"{r['hand_a']} vs {r['hand_b']}" for r in rows])
     if swapped:
         row = {"hand_a": a, "hand_b": b, "equity_a": stored["equity_b"], "win_a": stored["win_b"],

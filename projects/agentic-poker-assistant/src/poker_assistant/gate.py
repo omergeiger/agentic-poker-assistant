@@ -33,7 +33,7 @@ _PAIR_AHEAD = r"(?!\d|\.\d|%|:|(?:[\s,;]+\w+){0,2}?[\s,;]*(?:outs?|combos?|cards
 _EXEMPT = [re.compile(p, flags) for p, flags in (
     (r"\b[2-9][- ]?card\b", re.I),                       # 5-card, 7 card, 2-card hand-size labels
     (r"\b[2-9]card\b", re.I),                            # 5card / 7card enum spellings
-    (r"\b\d-?bet(?:s|ting)?\b", re.I),                   # 3-bet, 4bet
+    (r"\b\d-?bet(?:s|ting|tors?)?\b", re.I),             # 3-bet, 4bet, 3-betting, 3-bettor(s)
     (r"\b\d-?max\b", re.I),                              # 6-max
     (r"\b100\s?bb\b", re.I),                             # the scope value only
     (r"\bnl\d+\b", re.I),                                # NL50 stakes labels
@@ -51,6 +51,9 @@ _EXEMPT = [re.compile(p, flags) for p, flags in (
     (r"\b" + _PAIR + r"(?:\s*(?:,|/|-|\u2013|\u2014|to|down to|through|thru|or|and|&)\s*(?:and\s+|or\s+)?" + _PAIR
      + r"\b)+" + _PAIR_AHEAD, re.I),
     (r"\b(?:pocket|pairs?(?: of)?|like|such as|e\.g\.|hands?|hold(?:ing)?|have|with|from)\s+" + _PAIR + r"\b" + _PAIR_AHEAD, re.I),
+    # appended last: _USER_RANK_PATTERNS slices the list by index
+    (r"\b\d bet\b", re.I),                               # "3 bet" (a label; "3 bets" stays a quantity)
+    (r"\b\d-way\b", re.I),                               # 3-way pot
 )]
 # A thousands-grouped number is ONE token: "1,326,000", "1'326'000", "1_326_000", "1\u202f326\u202f000", and "1.326.000"
 # (two or more groups for the dot form). A plain space is not a separator: "100 200 300" stays three numbers.
