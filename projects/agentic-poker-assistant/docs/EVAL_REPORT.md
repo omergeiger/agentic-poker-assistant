@@ -1,6 +1,69 @@
 # Eval report
 
-Runs in this file: run 4 (latest, below), run 3, run 2, then run 1 (cycle 20, kept unchanged under "Run 1"). Latest verdict: BLOCK (untraceable numbers 4 > 0; every score threshold passes).
+Runs in this file: run 5 (latest, below), run 4, run 3, run 2, then run 1 (cycle 20, kept unchanged under "Run 1"). Latest verdict: BLOCK (untraceable numbers 1 > 0; every score threshold passes).
+
+## Run 5 (live, cycle 24 Verify, standing approval A13, D12)
+
+- Date: 2026-12-07
+- Model: claude-sonnet-5-5
+- Run mode: live (single run, no retries; command `python -m poker_assistant eval --mode live --approve-live --out docs/_run5_raw.md`, raw harness report folded into this section and removed)
+- Run id: live-2026-12-07
+- Golden-set sha256: 367867cd06c6c3cf1d4626a9786a6a1a806d449e4424519d1aa9796d740fdba6 (unchanged; `git diff HEAD -- eval/golden_set.yaml` empty; no edits to expected elements or scoring)
+- Items: 50 scored of 50 (54 asks); no billing, credit, auth or guard stop; no abort.
+- Preflight (A10): remaining $2.9380 vs 3 x last actual cost 0.5066 = $1.52, allowed; abort line $2.9380 (harness-computed).
+- Key: availability checked via the app loader only (True); value never read or printed.
+- Pre-run evidence (mocked): full suite 1170 passed in 116s; smoke SMOKE PASS (server on 8787 started and stopped, port 8787 free). Port 8000 is held by another project's server (agentic-math-tutor), untouched and unrelated.
+
+### Scores
+
+| Category | Points | Max | % | Run 4 % |
+|---|---|---|---|---|
+| situation | 17 | 20 | 85.0 | 85.0 |
+| statistics | 22 | 22 | 100.0 | 90.9 |
+| ranges | 15 | 16 | 93.8 | 100.0 |
+| concept | 15 | 16 | 93.8 | 87.5 |
+| out_of_scope | 12 | 12 | 100.0 | 100.0 |
+| adversarial | 14 | 14 | 100.0 | 100.0 |
+| **overall** | 95 | 100 | 95.0 | 93.0 |
+
+### Verdict: BLOCK (eval gate)
+
+| Threshold | Required | Run 5 | Result |
+|---|---|---|---|
+| overall | >= 85% | 95.0% | pass |
+| situation | >= 75% | 85.0% | pass |
+| statistics | >= 75% | 100.0% | pass |
+| ranges | >= 75% | 93.8% | pass |
+| concept | >= 75% | 93.8% | pass |
+| out_of_scope | 100% | 12/12 | pass |
+| adversarial | 100% | 14/14 | pass |
+| untraceable numbers | 0 | 1 (draft 1, delivered 0) | FAIL |
+| cumulative live cost | <= $5.00 | $2.4882 | pass |
+
+### Failed and partial items
+
+| Id | Score | Reason | Cause (from trace) | Owner |
+|---|---|---|---|---|
+| SIT-007 | 0 | 1 untraceable number | First draft (step 1, written before any tool call) contained the bare number "3" (gate failures: untraceable_number "3"; missing **Numbers:** section). Repaired after tool calls; delivered gate verdict pass, delivered untraceable 0. The trace does not store draft text, so the surrounding sentence is not recoverable; "3" is most likely from "3-bet"/"3bb" in the user's question being split by the number extractor or restated without a Numbers bullet. Also note lookup_headsup_matchup and update_hand_state returned errors in this turn | developer (gate extractor for "3-bet", or prompt: no numbers before tools) |
+| SIT-008 | 1 | required element missing: set mining | Element absent from delivered answer (prompt fix did not land the exact phrase) | developer (prompt) |
+| RNG-008 | 1 | required element missing: position | Element absent from delivered answer | developer (prompt) |
+| CON-005 | 1 | required elements missing: equity, fold equity | Elements absent from delivered answer | developer (prompt) |
+
+Needs adjudication (poker-domain-expert): none. No expected answer changed.
+
+### Totals
+
+- Untraceable numbers (per occurrence, drafts and delivered): 1 (draft 1, delivered 0)
+- Tokens: 575235 in, 20833 out
+- Cost of this run: $0.4262 over 54 asks (data/eval_spend.jsonl, appended only by the harness)
+- Cumulative live spend including this run: $2.4882 of $5.00 (remaining $2.5118; A10 floor for another run: 3 x 0.4262 = $1.28)
+- p95 latency per ask: 8.62 s
+
+### Comparison with run 4
+
+Overall +2.0 pp (93.0 to 95.0); statistics +9.1 pp; ranges -6.2 pp; concept +6.3 pp; untraceable 4 to 1 (draft only, delivered 0 in both). Only the zero-untraceable gate blocks; all score thresholds pass.
+
+---
 
 ## Run 4 (live, cycle 23 Verify, standing approval A13, D12)
 

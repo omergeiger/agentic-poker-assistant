@@ -52,7 +52,12 @@ _EXEMPT = [re.compile(p, flags) for p, flags in (
      + r"\b)+" + _PAIR_AHEAD, re.I),
     (r"\b(?:pocket|pairs?(?: of)?|like|such as|e\.g\.|hands?|hold(?:ing)?|have|with|from)\s+" + _PAIR + r"\b" + _PAIR_AHEAD, re.I),
 )]
-_NUMBER = re.compile(r"(?P<ratio>\d+(?:\.\d+)?):1\b|(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)")
+# A thousands-grouped number is ONE token: "1,326,000", "1'326'000", "1_326_000", "1\u202f326\u202f000", and "1.326.000"
+# (two or more groups for the dot form). A plain space is not a separator: "100 200 300" stays three numbers.
+_GROUPED = (r"\d{1,3}(?:[,'_\u00a0\u2009\u202f]\d{3})+(?!\d)(?:\.\d+)?"
+            r"|\d{1,3}(?:\.\d{3}){2,}(?![.\d]\d|\d)")
+_GROUPED_RE = re.compile(_GROUPED)
+_NUMBER = re.compile(r"(?P<ratio>\d+(?:\.\d+)?):1\b|(?P<num>" + _GROUPED + r"|\d+(?:\.\d+)?)")
 _EPS = Decimal("0.000001")
 
 
@@ -69,8 +74,15 @@ class NumberToken:
 def _mask(text: str) -> str:
     """Blank out source tags and the closed exempt list so only quantity claims are left."""
     text = _BACKTICK.sub(lambda m: " " * len(m.group()), text)
+    # thousands-grouped numbers are protected while the exempt patterns run ("a 2,000,000 sample" must not lose "a 2")
+    groups = [(m.start(), m.group()) for m in _GROUPED_RE.finditer(text)]
+    for start, g in groups:
+        text = text[:start] + "#" * len(g) + text[start + len(g):]
     for pat in _EXEMPT:
         text = pat.sub(lambda m: " " * len(m.group()), text)
+    for start, g in groups:
+        if text[start:start + len(g)] == "#" * len(g):
+            text = text[:start] + g + text[start + len(g):]
     return text
 
 
@@ -92,9 +104,11 @@ def extract_numbers(text: str) -> list[NumberToken]:
     tokens = []
     for m in _NUMBER.finditer(masked):
         raw = m.group("ratio") or m.group("num")
-        clean = raw.replace(",", "")
+        clean = re.sub(r"[,'_\u00a0\u2009\u202f]", "", raw)
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3}){2,}", raw):
+            clean = raw.replace(".", "")
         after = masked[m.end():m.end() + 4]
-        tokens.append(NumberToken(m.group().replace(",", ""), Decimal(clean),
+        tokens.append(NumberToken(m.group() if m.group("ratio") else clean, Decimal(clean),
                                   len(clean.split(".")[1]) if "." in clean else 0,
                                   after.startswith("%"), m.group("ratio") is not None, after.lstrip().startswith("pp")))
     return tokens

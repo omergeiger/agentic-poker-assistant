@@ -84,7 +84,7 @@ class ToolRegistry:
             spec("combos", "Exact combo count of a hand class (or rank pair AK) with dead cards removed.",
                  {"hand_class": {"type": "string"}, "dead_cards": {"type": "string", "description": "Dead cards, e.g. 'As' or 'As Kh'"}},
                  ["hand_class"], calc.combos),
-            spec("draw_prob", "Exact chance to hit at least one of `outs` in `cards_to_come` cards (hypergeometric).",
+            spec("draw_prob", "Exact chance to hit at least one of `outs` in `cards_to_come` cards (hypergeometric). Chance a pocket pair flops a set or better: outs 2, cards_seen 2, cards_to_come 3.",
                  {"outs": {"type": "integer"}, "cards_seen": {"type": "integer", "description": "Hero cards plus board"},
                   "cards_to_come": {"type": "integer"}}, ["outs", "cards_seen", "cards_to_come"], calc.draw_prob),
             spec("hand_vs_hand", "Exact equity of specific cards (AsKh vs QcQd, any board) or, preflop, of two hand classes (AKo vs QQ, suit-averaged).",

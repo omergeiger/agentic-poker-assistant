@@ -51,7 +51,7 @@
   when_it_matters: When deciding how often to call or raise against a bet size in theory; it is a guide, not a rule against exploitable opponents.
 - id: blockers
   name: Blockers
-  definition: Cards in your hand that remove combinations from the opponent's range, for example holding an ace makes ace-ace and ace-king less likely.
+  definition: Cards in your hand that remove combinations (combos) from the opponent's range, for example holding an ace makes ace-ace and ace-king less likely.
   when_it_matters: Choosing bluffs and thin calls; blocking the opponent's strong holdings makes a bluff more likely to work.
 - id: range_thinking
   name: Range versus hand thinking
