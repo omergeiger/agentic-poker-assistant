@@ -35,7 +35,7 @@ def pids(tmp_path):
     return [int(x) for x in f.read_text().split()] if f.exists() else []
 
 
-def gone(pid, wait=5.0):
+def gone(pid, wait=30.0):
     end = time.monotonic() + wait
     while time.monotonic() < end:
         try:
@@ -119,6 +119,7 @@ def test_ctrl_c_saves_memory_stops_the_server_and_exits_130(tmp_path):
             if select.select([p.stdout], [], [], 1.0)[0]:
                 seen += p.stdout.readline()
         assert "Noted" in seen
+        time.sleep(0.5)                                         # let the REPL return to its prompt before SIGINT
         p.send_signal(signal.SIGINT)
         code = p.wait(timeout=TIMEOUT)
     finally:

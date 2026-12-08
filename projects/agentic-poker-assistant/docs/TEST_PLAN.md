@@ -16,7 +16,7 @@ Nothing in this plan has been run yet: no code exists (only `data/source`, exper
 | Eval | golden set through `Agent.ask`, rubric scoring | mocked (harness check, never a gate) in Build; live (gate) in Verify | temp memory store per item | `python -m poker_assistant eval` | mocked: increment 4 and Verify; live: Verify, once the key check passes |
 
 Conventions:
-- Test runner: `.venv/bin/python -m pytest` (project venv, run from `projects/agentic-poker-assistant/`), markers `needs_node` (skipped when `node` or `mcp/node_modules` is missing) and `live` (never collected by default; only the eval command makes live calls). No test may carry `xfail` or `skip` other than `needs_node`; QA greps for them (section 11).
+- Test runner: `.venv/bin/python -m pytest -q` (project venv, run from `projects/agentic-poker-assistant/`), markers `needs_node` (skipped when `node` or `mcp/node_modules` is missing) and `live` (never collected by default; only the eval command makes live calls). No test may carry `xfail` or `skip` other than two allowed skip conditions: `needs_node` and the opt-in real-container test `tests/test_hosted_h5.py` (`PSA_CONTAINER_CHECK=1` plus a running Docker daemon). The container test is an explicit opt-in gate exception: it is skipped by default (the standard suite shows exactly 1 skipped), and it is run separately, on a human or QA trigger with Docker present, as `PSA_CONTAINER_CHECK=1 .venv/bin/python -m pytest -q tests/test_hosted_h5.py` (10 passed, 0 skipped, cycle 39). Any other skip, and any xfail, is a block. QA greps for them (section 11).
 - Venv: `projects/agentic-poker-assistant/.venv` (created in increment 1). All commands in this plan are run from `projects/agentic-poker-assistant/` with the venv's interpreter, e.g. `.venv/bin/python -m pytest`.
 - Standard mocked-suite command (key removed from the process environment and `HOME` pointed at an empty temp dir so the secrets-file fallback cannot be read):
   `env -u ANTHROPIC_API_KEY HOME="$(mktemp -d)" PSA_LLM=mock .venv/bin/python -m pytest -q -p no:cacheprovider`
@@ -91,7 +91,7 @@ Pass criterion: `check_references.py` exits 0 and prints >= 10 PASS lines (spec 
 ## 5. Per-increment test strategy and gates
 
 Gate set applied after every increment N (all must pass to leave the increment; evidence pasted):
-- U-N: cumulative unit + integration + e2e tests of increments 1..N, standard mocked-suite command, 100% pass, 0 errors, 0 skipped except `needs_node`.
+- U-N: cumulative unit + integration + e2e tests of increments 1..N, standard mocked-suite command, 100% pass, 0 errors, 0 skipped except `needs_node` and the opt-in `PSA_CONTAINER_CHECK` container test (section 2 conventions).
 - S-N: stub check `grep -rnE "TODO|FIXME|NotImplementedError|pass  # stub|raise NotImplemented" src/ scripts/` from the project root = 0 hits, plus the AST check for `pass`-only function bodies (a test, `tests/test_no_stubs.py`).
 - A-N: architect review approve (orchestrator-enforced).
 - K-N: tests pass with `ANTHROPIC_API_KEY` unset (the standard command does that); plus a grep that no test file references the key value pattern.
@@ -266,7 +266,7 @@ Pass: exit 0; output shows `GET /health` 200 (body has `status: ok`, `llm: mock`
 |---|---|---|
 | Stub check | `grep -rnE "TODO\|FIXME\|NotImplementedError\|pass  # stub\|raise NotImplemented" src/ scripts/` | 0 hits |
 | pass-only bodies | `tests/test_no_stubs.py` (AST) | green |
-| Skipped/xfail tests | `grep -rnE "xfail\|pytest.skip\|@pytest.mark.skip" tests/` | 0 hits (only the `needs_node` skip condition is allowed) |
+| Skipped/xfail tests | `grep -rnE "xfail\|pytest.skip\|@pytest.mark.skip" tests/` | 0 hits for xfail and skip markers; only the `skipif` conditions for `needs_node` and the opt-in `PSA_CONTAINER_CHECK` test are allowed (3 `skipif` hits expected: `test_mcp_memory.py`, `test_pipeline.py`, `test_hosted_h5.py`) |
 | Secret scan | `grep -rnE "sk-ant-[A-Za-z0-9_-]{10,}" . --exclude-dir=.venv --exclude-dir=node_modules --exclude-dir=.git` | 0 hits |
 | `.env` ignored | `git check-ignore .env data/memory data/traces data/bin` | all listed |
 | `.env.example` present | `test -f .env.example` and `grep -c "sk-ant" .env.example` = 0 (placeholder only) | pass |
@@ -651,3 +651,20 @@ Evidence (cycle 40, from `projects/agentic-poker-assistant/`, project venv):
 Carried items: H5 follow-up (a)-(c) were addressed in the working tree (tests +6 in test_hosted_h5.py, container_check.py change); (d) note only. H3 carry-overs (500 leaves `budget.used`, `/session` not 503) and the stale AC-46 wording remain open for developer/architect. H6 honoring `Retry-After` is covered by `test_page_honors_retry_after_without_automatic_retry`.
 
 Gate verdict H6: PASS (1401 passed, 1 skipped, 0 failed on the clean run; SIGINT flake noted).
+
+## 19a-FINAL. Cycle 41 final hosted gate (H0-H7; mocked LLM, no key, no live call, no cloud, no Docker run)
+
+Evidence (cycle 41, foreground, from `projects/agentic-poker-assistant/`, project venv, no overlapping runs):
+
+1. Full suite, standard command (`env -u ANTHROPIC_API_KEY HOME="$(mktemp -d)" PSA_LLM=mock .venv/bin/python -m pytest -q -p no:cacheprovider -rs --durations=3`) -> **1402 passed, 1 skipped in 146.55s**, 0 failed, 0 errors, 0 xfail. The one skip is `tests/test_hosted_h5.py:121`, the opt-in container test (`PSA_CONTAINER_CHECK=1`), run in cycle 39 (10 passed with Docker) and not re-run now (no Docker run this cycle). 1402 = 1401 (H6) + 1 new (`test_enter_to_send_ignores_ime_composition`). The same count was reported independently by the architect.
+2. SIGINT e2e hardening (test-only, no product code, no weaker assertion): `gone()` wait 5 s to 30 s in `tests/e2e/test_api_e2e.py` and `tests/e2e/test_cli_e2e.py`; a `/health` readiness poll before SIGINT in `test_sigint_stops_with_130_and_no_leftovers`; a 0.5 s settle before SIGINT in `test_ctrl_c_saves_memory_stops_the_server_and_exits_130`. Exit 130 and no leftover pids are still asserted. This closes the cycle 40 non-blocking flake note. Both tests passed in this clean full run; no flake seen. Not proof of absence under heavy load: they must still run in the foreground, one suite at a time.
+3. isComposing test: `tests/test_hosted_h6.py::test_enter_to_send_ignores_ime_composition` asserts the page JS contains `ev.key === "Enter" && !ev.shiftKey && !ev.isComposing`. Static check only (no browser, per plan); the first real browser look is the human's at rollout (AT-3/AT-4).
+4. Skip/xfail grep `grep -rnE "xfail|pytest.skip|@pytest.mark.skip|skipif" tests/` -> 4 hits, all allowed: `test_d12_guard.py:5` (docstring), `test_mcp_memory.py:460` and `test_pipeline.py:199` (`needs_node` conditions), `test_hosted_h5.py:121` (opt-in container condition). `-rs` shows only the one skip above.
+5. D6 and leftovers: `pgrep -fl "pytest|uvicorn|poker_assistant|node.*mcp"` after the run -> none; `docker ps -a --filter name=psa-` -> empty. No server left running.
+6. Not run by design (D1-D6, D9, D12, A21): live eval, key availability check, cloud, Docker container run. The API key was never read or printed.
+
+Human-only rollout checks (cannot be tested offline; DESIGN_HOSTED section 11.1 and 14; none belongs to the developer or QA): AT-1 lock-down policy (no `allUsers` or `allAuthenticatedUsers`, only the IAP service agent as invoker, `Iap Enabled: true`); AT-2 anonymous request to the `run.app` URL gets no application content; AT-3 access list with a real second Gmail account (refused, added, works with no redeploy, removed, refused; record the delay); AT-4 identity go/no-go (signed JWT reaches the container, verified with the deployed `aud`, trace `user` equals the email, `GET /` unauthenticated returns 401 not the local 404, deploy carries `PSA_HOSTED=1`, `PSA_IAP_AUDIENCE`, `PSA_LLM=live`); AT-5 `_Default` `retentionDays` is 30 and the notice is visible; AT-6 one real question, cost line vs Cloud Logging vs Anthropic usage, no fixed-charge line on the billing page.
+
+Open, non-blocking: AC-46 and AT items above remain rollout work; H3 carry-overs (500 leaves `budget.used`, `/session` not 503) stay with developer/architect.
+
+Gate verdict (cycle 41 final hosted gate, mocked): PASS (1402 passed, 1 skipped = the allowed opt-in container test, 0 failed).

@@ -119,3 +119,7 @@ def test_page_does_not_change_other_routes(env):
     assert get(http, "/health", headers={})[0] == 200
     assert get(http, "/nothing")[0] == 404
     assert get(http, "/nothing", headers={})[0] == 401
+
+
+def test_enter_to_send_ignores_ime_composition():
+    assert 'ev.key === "Enter" && !ev.shiftKey && !ev.isComposing' in web.JS

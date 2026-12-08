@@ -77,7 +77,7 @@ def pids(tmp_path):
     return [int(x) for x in f.read_text().split()] if f.exists() else []
 
 
-def gone(pid, wait=5.0):
+def gone(pid, wait=30.0):
     end = time.monotonic() + wait
     while time.monotonic() < end:
         try:
@@ -146,6 +146,9 @@ def test_sigint_stops_with_130_and_no_leftovers(tmp_path):
     srv = Server(child_env(tmp_path))
     try:
         srv.call("POST", "/chat", {"session_id": "i", "message": "what is a flush draw?"})
+        ready = time.monotonic() + TIMEOUT                      # readiness poll: the server answers /health before SIGINT
+        while time.monotonic() < ready and srv.call("GET", "/health")[0] != 200:
+            time.sleep(0.2)
         code, err = srv.stop(signal.SIGINT)
     finally:
         srv.stop()

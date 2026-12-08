@@ -124,7 +124,7 @@ JS = r"""
   document.getElementById("f").addEventListener("submit", ask);
   document.getElementById("new").addEventListener("click", newSession);
   box.addEventListener("keydown", function (ev) {
-    if (ev.key === "Enter" && !ev.shiftKey) { ask(ev); }
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ask(ev); }
   });
   newSession();
 })();
