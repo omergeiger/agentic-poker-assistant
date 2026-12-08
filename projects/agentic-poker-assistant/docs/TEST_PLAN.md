@@ -608,3 +608,28 @@ Housekeeping: line 19 of this plan now says `python -m pytest` instead of bare `
 Not covered here (by design): live eval, key availability, cloud deploy. No server was left running.
 
 Gate verdict H4: PASS (mocked, 1377 passed, 0 failed).
+
+## 19a-H5. Hosted build, increment H5 gate (cycle 39; mocked LLM, no key, no live call, no cloud)
+
+Source: DESIGN_HOSTED.md (H5, approved by the architect in cycle 39). Test file: `tests/test_hosted_h5.py` (10 tests), helper `scripts/container_check.py`. No code edited by QA.
+
+Evidence (foreground runs, cycle 39, from `projects/agentic-poker-assistant/`, project venv):
+
+1. Full suite: `.venv/bin/python -m pytest -q` -> **1386 passed, 1 skipped in 143.23s**, 0 failed. The one skip is `tests/test_hosted_h5.py:121` (real container check, needs `PSA_CONTAINER_CHECK=1`); it is covered by step 2.
+2. Real Docker run: `PSA_CONTAINER_CHECK=1 .venv/bin/python -m pytest -q tests/test_hosted_h5.py` -> **10 passed in 6.09s**, 0 skipped. Docker was present (`/usr/local/bin/docker`, `docker info` OK). The container ran with `PSA_LLM=mock` only; no key was read, printed or passed.
+3. D6 cleanup check after the runs: `docker ps -a | grep -E 'psa-|poker'` -> none; `docker images | grep poker` -> none; `pgrep -fl poker_assistant` -> none. Nothing left running.
+4. Stub grep (`grep -rnE "TODO|FIXME|NotImplementedError|pass  # stub|raise NotImplemented" src/ scripts/`) -> 0 hits.
+
+Counts: full suite 1386 = 1377 (H4) + 9 new H5 tests that run by default; the 10th H5 test is the opt-in container test (skipped by default, passed under the flag).
+
+Architect non-blocking follow-ups (all OPEN, for the developer, none gate this increment):
+- (a) Assert the runtime user with `docker inspect -f {{.Config.User}}` equals `psa`; check `ANTHROPIC` as a prefix, not only `ANTHROPIC_API_KEY`.
+- (b) `scripts/container_check.py` should return non-zero when post-run cleanup finds a leftover container (today it only prints; the pytest wrapper asserts it).
+- (c) Add a static test that the Dockerfile contains neither `sitecustomize` nor `psa_test`.
+- (d) Untagged build-stage layers stay in the Docker build cache after `rmi` (note only; not a leftover image by the D6 check).
+- Carried from H3, still open: tests for 500 leaving `budget.used` unchanged and for `/session` not returning 503 budget; README ops must state the Console spend limit is the real cap; H6 must honor `Retry-After` on 503 `service_budget_exceeded`.
+- AC-46 wording ("test identity header") is stale; a signed token is correct (PRD/design wording fix, owner architect or product-manager).
+
+Not covered here (by design): live eval, key availability, cloud deploy, the real `fetch_iap_keys` network path (H7 mocked tests; AT-4 live at rollout).
+
+Gate verdict H5: PASS (1386 passed, 0 failed; container check 10 passed; D6 clean).
