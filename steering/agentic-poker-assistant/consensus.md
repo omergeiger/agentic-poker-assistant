@@ -1,28 +1,28 @@
 ## Last Updated
-2026-12-08T11:59:39Z
+2026-12-08T16:49:32Z
 
 ## Current Phase
-Cloud-Plan
+Done
 
 ## What We Did This Cycle
-- Devops-engineer appended section 14 "Hosted rollout runbook" to DEPLOY_CLOUD_PLAN.md (paper only): IAP setup without an organization, Secret Manager, deploy command (PSA_HOSTED=1, PSA_IAP_AUDIENCE, PSA_LLM=live, max instances 1, never unauthenticated), access list, live_play_policy switch, spend limits, 30-day retention, rollback/teardown, zero-fixed-cost table with sourced prices, AT-1..AT-6 checklist with the AT-4 go/no-go.
-- Architect reviewed the runbook against DESIGN_HOSTED.md revision 3 and the code's PSA_* names: approved, with 3 small doc edits.
-- Cloud-Plan DoD checked: Dockerfile, plan sections, secret scan and architect review all pass.
-- Acknowledged directives: A17, A21, A20, A19, D1, D2, D3, D4, D5, D6, D9, D12
+- Devops-engineer cut DEPLOY_CLOUD_PLAN.md sections 3, 9, 10 and 13 to one-line pointers to DESIGN_HOSTED.md and section 14, removed the old Fly.io recommendation and every unverified price; section 14 and the local container check unchanged.
+- Architect reviewed: approved, with two small pointer fixes (sections 9 and 13).
+- Phase set to Done per A22. No live eval, no cloud resources, no product code changes.
+- Acknowledged directives: A22, A21, A17, D1, D2, D3, D4, D5, D6, D9, D12
 
 ## Key Decisions
-- Cloud-Plan DoD passes; per A17 the phase is not set to Done. The loop blocks for human review of the cloud plan.
-- AT-1..AT-6 remain human-run rollout checks; if AT-4 fails, hosting stops and returns to the human (no load balancer).
-- No live eval, no cloud resources, no server left running.
+- Cloud plan approved by the human (A22); phase set to Done.
+- The loop runs no rollout step. The human runs rollout per DEPLOY_CLOUD_PLAN.md section 14 and AT-1 to AT-6 (AT-4 go/no-go) and records results in TEST_PLAN.
 
 ## Next Action
-Human reviews the cloud plan (DEPLOY_CLOUD_PLAN.md section 14 and DESIGN_HOSTED.md), then decides on rollout or sets Done via human_directives.md.
+Human runs the hosted rollout when ready (section 14, AT-1 to AT-6) and records results in TEST_PLAN. No further loop work planned.
 
 ## Team State
 Phase gates:
 - PRD sign-off: approved (A1)
 - Design sign-off: approved after changes (A7)
 - Hosted design sign-off (H-D7): approved after changes (A21), revision 3
+- Cloud plan: approved (A22)
 
 Doc maturity (none / draft / reviewed / final):
 - PRD.md: final
@@ -31,7 +31,7 @@ Doc maturity (none / draft / reviewed / final):
 - TEST_PLAN.md: reviewed
 - EVAL_REPORT.md: reviewed (runs 1-7 plus A16 re-score)
 - DEPLOY_LOCAL.md: final
-- DEPLOY_CLOUD_PLAN.md: reviewed (section 14 runbook added and architect-approved; sections 3, 9, 10, 13 carry stale superseded text, non-blocking)
+- DEPLOY_CLOUD_PLAN.md: final (sections 3, 9, 10, 13 are pointers; section 14 runbook architect-approved)
 - PROPOSAL_MEMORY_AND_CLOUD.md: reviewed (superseded in part)
 - golden_set.yaml: reviewed (50 items, locked by A13)
 
@@ -42,9 +42,9 @@ Hosted: H0-H7 all done
 Tests (mocked): 1402 passed, 1 skipped (real-Docker test, opt-in); not re-run this cycle (docs-only).
 Last eval (live run 7, re-scored under A16): overall 100, all categories 100; delivered untraceable 0, draft untraceable 1 (tracked); cost $0.5389; cumulative live spend $3.5941 of $5.00 (remaining $1.4059). No live run this cycle.
 ANTHROPIC_API_KEY available: yes via the secrets file (value never read)
-Blockers: awaiting human review of cloud plan (A17). Changes uncommitted; the loop owns git sync.
+Blockers: none. Changes uncommitted; the loop owns git sync.
 
 ## Open Questions
-Q-CloudPlan: The hosted rollout runbook is ready. Review DEPLOY_CLOUD_PLAN.md section 14 and DESIGN_HOSTED.md. Options: (a) approve and run the rollout yourself, starting with AT-1..AT-6; (b) approve with changes (list them); (c) set the phase to Done without rollout.
+(none)
 
-## Loop Signal: block - awaiting human review of cloud plan
+## Loop Signal: done

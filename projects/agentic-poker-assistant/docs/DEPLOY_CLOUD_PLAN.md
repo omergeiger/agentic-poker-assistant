@@ -2,26 +2,22 @@
 
 Status: draft for architect review and human decision (cycle 29). Per D5 nothing in this plan has been executed: no cloud
 account, no cloud resource, no push, no spend. The only thing built is the container image on the developer's own Mac
-(see "Local container check"), and it was removed afterwards. Prices below are approximate list prices recalled from
-public pricing pages and must be re-checked on the day the human picks a target; treat them as order-of-magnitude.
+(see "Local container check"), and it was removed afterwards. This file holds no price outside section 14; sourced prices
+(URL and retrieval date) are in section 14.9 and `DESIGN_HOSTED.md` section 10.
 
 > **Cycle 32 pointer (human A20):** the hosted multi-user design is `DESIGN_HOSTED.md` (revision 3, approved by A21; identity is the signature-verified IAP JWT) and it wins wherever it differs from this
 > baseline. It replaces app-level tokens with Identity-Aware Proxy enabled directly on Cloud Run (no load balancer), sets a zero-fixed-monthly-cost
 > rule, makes the hosted service share the existing Anthropic workspace and key with the live eval, and keeps traces 30 days in the default Cloud Logging bucket.
-> Conflicts with this file: section 3 (Fly.io recommendation), section 4 (separate key), section 8 (authentication, rate limiting at a proxy, `refuse` for shared services),
-> section 9 layer 1 (dedicated workspace), section 10 (prices and Fly.io totals), section 13 (app bearer token item). Read those as superseded for the hosted service.
+> Conflicts with this file: section 3 (target choice, now a pointer), section 4 (separate key), section 8 (authentication, rate limiting at a proxy, `refuse` for shared services),
+> section 9 layer 1 (dedicated workspace), section 10 (prices, now a pointer), section 13 (open items, now a pointer). Read those as superseded for the hosted service.
 >
-> **Price status (retrieved 2026-12-08):** every price in sections 3, 9 and 10 below was written from memory in cycle 29 and is **unverified - not retrieved**; do not rely on any of them.
-> Verified prices for Cloud Run, IAP, Secret Manager, Cloud Logging and Artifact Registry, each with URL and retrieval date, are in `DESIGN_HOSTED.md` section 10.
-> Fly.io and AWS figures were not re-checked at all.
+> **Price status:** the unverified cycle 29 prices and the Fly.io recommendation were removed from sections 3, 9, 10 and 13, which are now pointers.
+> Verified prices for Cloud Run, IAP, Secret Manager, Cloud Logging and Artifact Registry, each with URL and retrieval date, are in `DESIGN_HOSTED.md` section 10 and section 14.9 below.
 
-> **Cycle 30 update (human A18, pending approval):** the recommendation in section 3 (Fly.io, chosen because of the single-writer
-> file memory) and the persistence discussion in section 5 are under review. `PROPOSAL_MEMORY_AND_CLOUD.md` proposes running the hosted
-> service with `memory_backend: none` on Google Cloud Run (stateless, IAM-required invocation, max instances 1, traces to Cloud Logging
-> with 30-day retention), which removes the volume and user-separation needs; it contains the replacement Cloud Run section
-> (rollout, auth, costs), the Fly.io re-evaluation and the answers the human can choose from. Until the human decides, this document is
-> the cycle 29 baseline. Superseded since H0 (cycle 34 onward): the image now sets `PSA_MEMORY_BACKEND=none` and `PSA_TRACE_SINK=stdout`
-> (see the `Dockerfile`), so the cycle 29 statements below that the image sets `file` and writes traces to files only are out of date.
+> **Cycle 30 update (human A18, approved):** the hosted service runs with `memory_backend: none` on Google Cloud Run (stateless, max instances 1,
+> traces to Cloud Logging with 30-day retention), see `PROPOSAL_MEMORY_AND_CLOUD.md` and `DESIGN_HOSTED.md`. Sections 4 to 8 and 11 still hold the cycle 29
+> baseline wording where they mention volumes or other platforms. Since H0 (cycle 34 onward) the image sets `PSA_MEMORY_BACKEND=none` and
+> `PSA_TRACE_SINK=stdout` (see the `Dockerfile`), so cycle 29 statements below that the image sets `file` and writes traces to files only are out of date.
 
 ## 1. What is being deployed
 
@@ -59,42 +55,8 @@ is not needed.
   platform setting, or set the platform's container port to 8787.
 
 ## 3. Target options compared
+Superseded. Target selection (Google Cloud Run with IAP) is decided in `DESIGN_HOSTED.md` (sections 3 and 10); the step-by-step runbook is section 14 of this file. The earlier Fly.io recommendation and its price table were removed.
 
-Three realistic targets for one small always-on or scale-to-zero container.
-
-| | Fly.io (Machines) | Google Cloud Run | AWS App Runner (ECS Fargate as the heavier alternative) |
-|---|---|---|---|
-| Fit | Small VMs, built-in volumes, simple CLI | Request-driven containers, scale to zero | Managed container service, simplest on AWS |
-| Persistent volume for the memory file | Yes: Fly Volume mounted at `/data` (single machine, single region, snapshots) | Weak: needs a GCS FUSE mount or Filestore; or accept ephemeral memory; or move memory to a managed store | None on App Runner; Fargate can mount EFS. Ephemeral otherwise |
-| Scale to zero | Yes (auto stop/start machines) | Yes, with cold start of a few seconds | App Runner pauses only by manual action; always keeps one provisioned instance |
-| Secret store | `fly secrets set` (encrypted, injected as env at boot) | Secret Manager, mounted as env var per revision | Secrets Manager or SSM Parameter Store referenced by the service |
-| Built-in spend cap | No hard cap. Budget alerts only; a machine count limit and a prepaid balance help | No hard cap. Budget alerts, plus `max-instances` and a concurrency cap; billing can be disabled by script on alert | No hard cap. AWS Budgets alerts and actions; `MaxSize` limits instances |
-| Always-on cost for 1 small instance (about 0.5 to 1 vCPU, 512 MB to 1 GB), approx per month | about 4 to 8 USD, plus about 0.15 USD per GB for a volume | about 0 to 3 USD scale-to-zero at personal usage; about 15 to 25 USD with `min-instances=1` | about 10 to 25 USD (provisioned memory is billed while idle) |
-| Public HTTPS and certificates | Yes, automatic | Yes, automatic | Yes, automatic |
-| Built-in auth in front | No (put an auth proxy or use private networking via WireGuard) | Yes: IAM-required invocations or Identity-Aware Proxy | No (use WAF, Cognito via ALB on Fargate, or a proxy) |
-| Ops effort for one person | Low | Low | Low (App Runner) / Medium (ECS) |
-| Weak point for this app | No native auth; no hard cap | Memory persistence is awkward | Cost floor, no volume |
-
-### Tradeoffs in plain terms
-
-- The app's only durable state is a small JSONL file and its sessions are in memory with a single lock. That favours a
-  single long-lived instance with a disk (Fly) over request-oriented, disposable instances (Cloud Run, App Runner).
-- Cloud Run wins on cost at low usage and on built-in access control (IAM-required invocation means no unauthenticated
-  public endpoint), but memory would reset on every instance recycle unless persistence is added (see 5).
-- App Runner is the least attractive: highest idle cost, no volume, and no auth layer, for no feature this app needs.
-  ECS on Fargate with EFS fixes persistence but adds VPC, load balancer and IAM work out of proportion to the app.
-
-### Recommendation
-
-Recommended: **Fly.io** with one machine, one volume at `/data`, auto-stop enabled, deployed from the same Dockerfile, fronted by
-an auth layer (a shared bearer token checked by a small reverse proxy sidecar, or Fly private networking with the
-caller on the same WireGuard network). It is the cheapest option that keeps the file-based memory durable with no code change.
-
-Runner-up: **Google Cloud Run** with IAM-required invocation, if the human prefers built-in authentication and
-scale-to-zero over durable file memory, or if the memory store is first moved to a managed service (a small Firestore
-collection or a Cloud Storage object, a code change for iteration 2 and out of scope here).
-
-The human chooses; nothing is created until they do.
 
 ## 4. Secrets and API key handling (D4, D9)
 
@@ -115,7 +77,7 @@ The human chooses; nothing is created until they do.
 
 | Option | When | Notes |
 |---|---|---|
-| Platform volume at `/data` (Fly Volume, or EFS on Fargate) | Default recommendation | Zero code change. One writer: run exactly one instance (`max machines = 1`). Daily volume snapshot is enough; the file is small and rebuildable by the user |
+| Platform volume at `/data` (Fly Volume, or EFS on Fargate) | Baseline only (hosted service uses `memory_backend: none`) | Zero code change. One writer: run exactly one instance (`max machines = 1`). Daily volume snapshot is enough; the file is small and rebuildable by the user |
 | Ephemeral disk, memory resets on restart | Acceptable for a demo | Matches the documented behaviour that memory is a convenience, not a record. Say so in the user-facing note |
 | Managed store (Firestore, DynamoDB, S3 object) | Only if Cloud Run or multi-instance is chosen | Needs a new `MemoryStore` backend behind the existing `PSA_MEMORY_BACKEND` seam; estimated one increment plus tests |
 
@@ -161,34 +123,12 @@ Traces (`/data/traces`, JSONL) contain question text; keep them on the volume wi
 - Response bodies carry no stack traces or key material (existing guarantee, covered by the API tests).
 
 ## 9. Spend cap (platform and Anthropic side)
+Superseded. Spend limits are in `DESIGN_HOSTED.md` (sections 6, 8.2 and 10) and section 14.7 of this file. All earlier price and limit figures were removed.
 
-Four layers; the cloud platforms do not offer a hard cap, so the Anthropic-side limit (layer 1) is the real ceiling.
-
-1. **Anthropic workspace spend limit (hard).** Baseline: a dedicated workspace for this service (hosted: shared with the live eval by A20 decision, see `DESIGN_HOSTED.md` 8.2). Set a monthly spend limit (suggested 10 USD to start) and, if desired, a
-   per-key rate limit. When the limit is reached the API refuses calls; the app answers with its normal error and
-   `/health` is unaffected. This bounds the largest cost item whatever else happens.
-2. **App-side limits (already built).** `cost_cap_usd` 0.08 per question, input and output token totals per question,
-   `max_steps` 8, `question_timeout_s` 60. Lower `PSA_COST_CAP` for a public service.
-3. **Platform limits.** Max instances 1, small CPU and memory, request concurrency small, platform budget alert at 50,
-   80 and 100 percent of the monthly cloud budget (Fly spending alerts, GCP Budgets with a Pub/Sub action that disables billing or scales the
-   service to zero, AWS Budgets action). These are alerts and kill switches, not hard caps, so check them monthly.
-4. **Human routine.** Review the Anthropic console usage page weekly during the first month.
 
 ## 10. Cost estimate
+Superseded. Verified prices, each with source URL and retrieval date, are in `DESIGN_HOSTED.md` section 10; the cost rule is in section 14.9 of this file. The earlier estimate table (including the Fly.io totals) was removed.
 
-Assumptions: one small instance; personal or small-group use. Measured model cost: live eval run 7 was 54 asks for 0.5389 USD,
-about 0.01 USD per question; the per-question cap is 0.08 USD, which gives the worst case.
-
-| Line | Low use (300 questions/month) | Moderate (3,000 questions/month) | Worst case at the cap (3,000 x 0.08) |
-|---|---|---|---|
-| Anthropic API (typical 0.01 per question) | about 3 USD | about 30 USD | 240 USD (never reached: the workspace limit stops it) |
-| Fly.io machine and 1 GB volume | about 5 to 8 USD | about 5 to 8 USD | same |
-| Cloud Run, scale to zero | about 0 to 3 USD | about 3 to 8 USD | same |
-| Auth proxy, logs, domain | 0 to 2 USD | 0 to 2 USD | same |
-| **Total, recommended (Fly.io)** | **about 8 to 13 USD/month** | **about 35 to 40 USD/month** | **bounded by the workspace limit, e.g. 10 USD + cloud** |
-
-The model dominates cost once usage grows; the hosting choice matters most at low usage. With a 10 USD workspace
-limit the maximum monthly bill is about 10 USD for the API plus the hosting line, about 15 to 20 USD in total.
 
 ## 11. Rollout and rollback
 
@@ -206,7 +146,7 @@ Rollout (each step is a human decision point; none has been executed):
 
 Rollback:
 
-- Keep the previous image tag; redeploy it (Fly `releases`, Cloud Run revisions, App Runner deployments) and confirm `/health`.
+- Keep the previous image tag; redeploy it (Cloud Run revisions; see 14.8) and confirm `/health`.
 - Memory file is backward-compatible within a version; snapshot the volume before each deploy.
 - Emergency stop: scale to zero or stop the machine, and revoke the service key in the Anthropic console (stops spend within seconds).
 - Teardown: delete the app, volume and secret; delete the workspace key; confirm the billing page shows no resources.
@@ -222,11 +162,8 @@ and image counts match the counts before the check, and nothing listens on port 
 The live path in the container was not run (no key was used in this cycle).
 
 ## 13. Open items for iteration 2
+Superseded. Open items are tracked in `DESIGN_HOSTED.md` (sections 13.1 and 16) and section 14 of this file (the human-run checklist in 14.10).
 
-- Human: choose the target and whether the service is private or public (drives `live_play_policy`, auth and retention).
-- Developer: no app-level token check (A20 chose IAP; `DESIGN_HOSTED.md` section 3).
-- Developer: managed memory backend only if per-user persistence is wanted on Cloud Run or multi-instance; if A18 is approved, instead build `memory_backend: none` and the stdout trace sink (PROPOSAL_MEMORY_AND_CLOUD.md section 5).
-- Re-verify all prices and the Anthropic workspace-limit feature in the console on decision day.
 
 ## 14. Hosted rollout runbook (Google Cloud Run + IAP; human-run, paper only)
 
