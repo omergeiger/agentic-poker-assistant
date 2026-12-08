@@ -17,6 +17,7 @@ from poker_assistant.api import Service, make_server
 from poker_assistant.config import ConfigError, load_config, with_overrides
 from poker_assistant.identity import verified_email
 from poker_assistant.jwt_verify import IAP_ISSUER, MIN_REFETCH_S, JwtError, JwtVerifier
+from poker_assistant.session import Session
 from poker_assistant.llm import ScriptedLLM, text_response
 
 AUD = "/projects/123/locations/europe-west1/services/psa"
@@ -225,8 +226,8 @@ def test_matching_unsigned_header_accepted(clock, value):
 def test_mismatching_unsigned_header_rejected(clock):
     seen = []
     h = Headers(x_goog_iap_jwt_assertion=token(), x_goog_authenticated_user_email="accounts.google.com:mallory@example.com")
-    assert verified_email(h, verifier(clock), lambda: seen.append(1)) is None
-    assert seen == [1]
+    assert verified_email(h, verifier(clock), lambda email: seen.append(email)) is None
+    assert seen == ["alice@example.com"]
 
 
 def test_verifier_exception_fails_closed(clock):
@@ -293,6 +294,8 @@ def hosted(tmp_path, clock):
                          llm_mode="mock", hosted=True, iap_audience=AUD, trace_sink="stdout")
     llm = ScriptedLLM([text_response(SOURCED)] * 10)
     svc = Service(cfg, llm=llm, err=io.StringIO(), verifier=verifier(clock))
+    svc.sessions["s1"] = Session(session_id="s1", owner="alice@example.com")    # H2: hosted sessions are server-issued; seed one for alice
+    svc._touched["s1"] = svc._clock()
     http = Http(svc)
     yield svc, http, llm
     http.stop()
@@ -320,7 +323,8 @@ def test_valid_jwt_serves_and_traces_user(hosted):
 def test_other_user_gets_own_trace_user(hosted):
     svc, http, _ = hosted
     chat(http, good())
-    chat(http, good(email="Bob@example.com"))
+    bob = http.call("POST", "/session", headers=good(email="Bob@example.com"))[1]["session_id"]
+    http.call("POST", "/chat", {"session_id": bob, "message": Q}, good(email="Bob@example.com"))
     users = {r["user"] for r in svc.tracer.records if r["type"] == "question_start"}
     assert users == {"alice@example.com", "bob@example.com"}
 
@@ -343,7 +347,7 @@ def test_unauthenticated_gets_identical_401_and_no_model_call(hosted, headers):
     status, body = chat(http, headers)
     assert (status, body) == first == (401, {"error": {"code": "unauthenticated", "message": "authentication required"}})
     assert llm.calls == []
-    assert svc.sessions == {}
+    assert list(svc.sessions) == ["s1"]                 # nothing created by an unauthenticated request
 
 
 def test_mismatching_unsigned_header_401_and_traced(hosted):

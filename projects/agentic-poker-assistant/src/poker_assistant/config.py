@@ -5,6 +5,7 @@ No other config source exists. The API key is never part of the config (see secr
 from __future__ import annotations
 
 import os
+import re
 import shlex
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -78,6 +79,9 @@ class Config:
     live_play_policy: str = DEFAULT_LIVE_PLAY_POLICY   # refuse | warn (A15); the eval harness always uses refuse
     hosted: bool = False                                # DESIGN_HOSTED: identity from the verified IAP JWT, CSRF header rule
     iap_audience: str = ""                              # `/projects/NUM/locations/REGION/services/NAME`; required when hosted
+
+
+IAP_AUDIENCE_RE = re.compile(r"/projects/\d+/locations/[A-Za-z0-9._-]+/services/[A-Za-z0-9._-]+")
 
 
 def _bool(raw) -> bool:
@@ -182,6 +186,8 @@ def validate(cfg: Config) -> None:
         raise ConfigError("mcp_command must not be empty while memory_backend is mcp")
     if cfg.hosted and not cfg.iap_audience.strip():
         raise ConfigError("iap_audience (PSA_IAP_AUDIENCE) must be set while hosted is on")
+    if cfg.hosted and not IAP_AUDIENCE_RE.fullmatch(cfg.iap_audience):
+        raise ConfigError("iap_audience must look like /projects/PROJECT_NUMBER/locations/REGION/services/SERVICE_NAME")
     if cfg.trace_sink not in TRACE_SINKS:
         raise ConfigError(f"trace_sink must be one of {TRACE_SINKS}")
     if not cfg.model.strip():

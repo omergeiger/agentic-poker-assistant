@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import math
 import threading
 import time
 import urllib.request
@@ -88,7 +89,7 @@ class JwtVerifier:
                     for jwk in self._fetch():
                         try:
                             keys[str(jwk["kid"])] = _public_key(jwk)
-                        except (KeyError, TypeError, ValueError):
+                        except (KeyError, TypeError, ValueError, JwtError):
                             continue                        # one malformed key never poisons the others
                     if keys:
                         self._keys, self._loaded_at = keys, now
@@ -128,6 +129,8 @@ class JwtVerifier:
         exp, iat, now = claims.get("exp"), claims.get("iat"), self._clock()
         if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (exp, iat)):
             raise JwtError("exp or iat missing")
+        if not (math.isfinite(exp) and math.isfinite(iat)):
+            raise JwtError("exp or iat not finite")
         if exp < now - SKEW_S:
             raise JwtError("expired")
         if iat > now + SKEW_S:

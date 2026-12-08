@@ -33,6 +33,7 @@ class Session:
     memory_degraded: bool = False                          # the persistent store failed: session-only memory from here on
     live_warn: bool = False                                # this turn is a live-play question answered under policy warn
     ended: bool = False                                    # post-session memory was flushed (reset by the next ask)
+    owner: str | None = None                               # hosted: the verified email that created the session (None locally)
 
 
 def _is_user_turn_start(msg: dict) -> bool:

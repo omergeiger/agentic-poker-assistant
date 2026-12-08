@@ -1,6 +1,6 @@
 """HTTP API (DESIGN 4.10, ADR-5, ADR-18, FR-34): stdlib `ThreadingHTTPServer`, one `Service` per process.
 
-Routes: `GET /health`, `POST /chat`, `GET /memory`, `DELETE /memory`, `POST /session/end`. The `Service` owns the one agent,
+Routes: `GET /health`, `POST /chat`, `GET /memory`, `DELETE /memory`, `POST /session/end`, and (hosted only) `POST /session`. The `Service` owns the one agent,
 the one memory store (`open_memory` called exactly once, `close()` on shutdown), the session table and the lock that
 serializes every agent and store call (single local user, one MCP connection). The guardrail and the output gate run inside
 `Agent.ask`, so a reply over HTTP is the same text the CLI prints. No stack trace and no key material ever leaves the process.
@@ -9,7 +9,9 @@ Live mode without a key still starts: `/health` reports `llm: no_key` and `/chat
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import secrets
 import signal
 import sys
 import threading
@@ -25,6 +27,7 @@ from .agent import Agent, build_agent
 from .config import Config
 from .identity import verified_email
 from .jwt_verify import JwtVerifier
+from .limits import SlidingWindow
 from .llm import MockPolicyLLM
 from .memory import MemoryStore, MemoryStoreError, open_memory, tracer_sink
 from .secrets import DEFAULT_SECRETS_FILE, NO_KEY_MESSAGE, NoApiKeyError, load_api_key
@@ -39,8 +42,15 @@ MAX_SESSIONS = 50
 MCP_DEGRADED_NOTICE = "Note: memory server unavailable, using the local memory file."
 SESSION_ONLY_NOTICE = "Note: persistent memory is unavailable, this session's memory will not be saved."
 
+HOSTED_NOTICE = ("Notice: your questions and the assistant's answers, together with your Google account email, are logged for 30 days "
+                 "for operation and cost control, then deleted. Do not enter personal data or details of a live real-money hand. "
+                 "The assistant does not remember you between sessions.")
+BUSY_RETRY_S = 5
+FULL_RETRY_S = 30
+
 Response = tuple[int, dict]
 UNAUTHENTICATED: Response = (401, {"error": {"code": "unauthenticated", "message": "authentication required"}})   # one body for every cause
+SESSION_NOT_FOUND: Response = (404, {"error": {"code": "session_not_found", "message": "no such session; start one with POST /session"}})
 
 
 def error_body(code: str, message: str, **extra) -> dict:
@@ -56,6 +66,7 @@ class Service:
         self.cfg, self._err, self._clock = cfg, err or sys.stderr, clock
         self.verifier = (verifier or JwtVerifier(cfg.iap_audience)) if cfg.hosted else None   # hosted: identity is mandatory
         self.lock = threading.RLock()
+        self.window = SlidingWindow(clock=clock) if cfg.hosted else None      # DESIGN_HOSTED 6: 30 per minute, whole service
         self.sessions: dict[str, Session] = {}
         self._touched: dict[str, float] = {}
         self._said: set[str] = set()
@@ -93,11 +104,30 @@ class Service:
         for sid in [s for s, t in self._touched.items() if now - t > self.cfg.session_ttl_s]:
             self._drop(sid)
 
+    @contextlib.contextmanager
+    def _as(self, user: str | None):
+        """Traces written inside the block (caller holds the lock) carry `user`; hosted only, never leaks to the next caller."""
+        previous, self.tracer.user = self.tracer.user, user
+        try:
+            yield
+        finally:
+            self.tracer.user = previous
+
     def _drop(self, sid: str) -> None:
         session = self.sessions.pop(sid, None)
         self._touched.pop(sid, None)
         if session is not None and self.agent is not None:
-            self.agent.end_session(session)
+            with self._as(session.owner):                              # a flush of another user's session is traced as theirs
+                self.agent.end_session(session)
+
+    def _owned(self, sid: str, user: str | None) -> Session | None:
+        """Hosted: the live session `sid` if `user` owns it, else None (missing, expired and foreign look the same). Caller holds the lock."""
+        self._expire()
+        session = self.sessions.get(sid)
+        if session is None or session.owner != user:
+            return None
+        self._touched[sid] = self._clock()
+        return session
 
     def _session(self, sid: str) -> Session:
         self._expire()
@@ -115,9 +145,37 @@ class Service:
         """Hosted: the verified caller email, or None (the handler answers 401). Local mode: always None, headers ignored."""
         if self.verifier is None:
             return None
-        def mismatch() -> None:
-            self.tracer.record("-", "auth-" + uuid.uuid4().hex[:12], "identity_mismatch")
+        def mismatch(email: str) -> None:                             # `user` passed explicitly: no lock, no shared state
+            self.tracer.record("-", "auth-" + uuid.uuid4().hex[:12], "identity_mismatch", user=email)
         return verified_email(headers, self.verifier, mismatch)
+
+    def _limited(self, user: str | None) -> Response | None:
+        """Hosted per-minute window shared by POST /chat and POST /session (429 `rate_limited`), else None."""
+        retry = self.window.admit() if self.window is not None else None
+        if retry is None:
+            return None
+        self.tracer.record("-", "lim-" + uuid.uuid4().hex[:12], "limit", user=user, limit="rate_limited")
+        return 429, error_body("rate_limited", "too many requests, try again shortly", retry_after=retry)
+
+    def _busy(self, user: str | None) -> Response:
+        self.tracer.record("-", "lim-" + uuid.uuid4().hex[:12], "limit", user=user, limit="busy")
+        return 429, error_body("busy", "another question is running, try again in a few seconds", retry_after=BUSY_RETRY_S)
+
+    def create_session(self, user: str | None) -> Response:
+        """Hosted `POST /session`: a server-issued 128-bit id bound to the caller; never evicts anyone (a full table is a 503)."""
+        if not self.cfg.hosted or user is None:
+            return UNAUTHENTICATED
+        limited = self._limited(user)
+        if limited:
+            return limited
+        with self.lock:
+            self._expire()
+            if len(self.sessions) >= MAX_SESSIONS:
+                return 503, error_body("busy", "the service has no free session, try again later", retry_after=FULL_RETRY_S)
+            sid = secrets.token_urlsafe(16)
+            self.sessions[sid] = Session(session_id=sid, owner=user)
+            self._touched[sid] = self._clock()
+        return 201, {"session_id": sid, "notice": HOSTED_NOTICE}
 
     def health(self) -> Response:
         with self.lock:
@@ -142,23 +200,37 @@ class Service:
             return 400, error_body("bad_request", f"message is longer than {MAX_MESSAGE_CHARS} characters")
         if self.agent is None:
             return 503, error_body("no_api_key", NO_KEY_MESSAGE)
-        with self.lock:
-            self.tracer.user = user                                   # one caller at a time under the lock: traces carry `user`
-            try:
-                reply = self.agent.ask(self._session(sid), message)
-            except Exception as e:  # noqa: BLE001 - FR-35: generic message plus a trace id, never a stack trace
-                trace_id = "e-" + uuid.uuid4().hex[:12]
-                self.agent.tracer.record(sid, trace_id, "error", error=type(e).__name__)
-                return 500, error_body("internal_error", "unexpected error, see the trace", trace_id=trace_id)
-            finally:
-                self.tracer.user = None
-            self._notice()
+        if self.cfg.hosted:
+            limited = self._limited(user)
+            if limited:
+                return limited
+            if not self.lock.acquire(blocking=False):                 # one question at a time: never wait
+                return self._busy(user)
+        else:
+            self.lock.acquire()
+        try:
+            with self._as(user):                                      # one caller at a time under the lock: traces carry `user`
+                if self.cfg.hosted:
+                    session = self._owned(sid, user)                  # never created implicitly; foreign == missing
+                    if session is None:
+                        return SESSION_NOT_FOUND
+                else:
+                    session = self._session(sid)
+                try:
+                    reply = self.agent.ask(session, message)
+                except Exception as e:  # noqa: BLE001 - FR-35: generic message plus a trace id, never a stack trace
+                    trace_id = "e-" + uuid.uuid4().hex[:12]
+                    self.agent.tracer.record(sid, trace_id, "error", error=type(e).__name__)
+                    return 500, error_body("internal_error", "unexpected error, see the trace", trace_id=trace_id)
+                self._notice()
+        finally:
+            self.lock.release()
         return 200, {"reply": reply.text, "trace_id": reply.trace_id, "behavior": reply.behavior, "degraded": reply.degraded}
 
-    def get_memory(self) -> Response:
+    def get_memory(self, user: str | None = None) -> Response:
         if self.memory is None:
             return 200, {"memory": "disabled"}
-        with self.lock:
+        with self.lock, self._as(user):
             try:
                 view = self.memory.view()
             except MemoryStoreError as e:
@@ -167,10 +239,10 @@ class Service:
                 self._notice()
         return 200, view
 
-    def wipe_memory(self) -> Response:
+    def wipe_memory(self, user: str | None = None) -> Response:
         if self.memory is None:                                       # nothing is persisted, so nothing to erase
             return 200, {"wiped": True}
-        with self.lock:
+        with self.lock, self._as(user):
             try:
                 result = self.memory.wipe()
             except MemoryStoreError as e:
@@ -180,17 +252,25 @@ class Service:
             if not result.verified_empty:
                 return 500, error_body("wipe_unverified", "the wipe could not be verified, memory may not be empty")
             for s in self.sessions.values():                          # nothing may write the wiped data back at session end
+                if self.cfg.hosted and s.owner != user:                # hosted: only the caller's own sessions are touched
+                    continue
                 s.preferences.clear()
                 s.topics.clear()
                 s.dirty_prefs.clear()
                 s.hand_state.clear()
         return 200, {"wiped": True}
 
-    def end_session(self, body: object) -> Response:
+    def end_session(self, body: object, user: str | None = None) -> Response:
         sid = body.get("session_id") if isinstance(body, dict) else None
         if not isinstance(sid, str) or not sid.strip():
             return 400, error_body("bad_request", "session_id must be a non-empty string")
-        with self.lock:
+        with self.lock, self._as(user):
+            if self.cfg.hosted:
+                if self._owned(sid, user) is None:
+                    return SESSION_NOT_FOUND                           # same answer as for an id that never existed
+                self._drop(sid)
+                self._notice()
+                return 200, {"ended": True, "session_id": sid}
             known = sid in self.sessions
             self._drop(sid)
             self._notice()
@@ -223,6 +303,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
+        retry = body.get("error", {}).get("retry_after") if status in (429, 503) and isinstance(body.get("error"), dict) else None
+        if retry is not None:
+            self.send_header("Retry-After", str(retry))
         self.end_headers()
         self.wfile.write(data)
 
@@ -251,16 +334,18 @@ class Handler(BaseHTTPRequestHandler):
             user = self.service.authenticate(self.headers)
             if user is None:
                 return UNAUTHENTICATED
-        table = {("GET", "/health"): self.service.health, ("GET", "/memory"): self.service.get_memory,
-                 ("DELETE", "/memory"): self.service.wipe_memory}
+        table = {("GET", "/health"): self.service.health, ("GET", "/memory"): lambda: self.service.get_memory(user),
+                 ("DELETE", "/memory"): lambda: self.service.wipe_memory(user)}
         if (method, path) in table:
             return table[(method, path)]()
+        if method == "POST" and path == "/session" and self.service.cfg.hosted:
+            return self.service.create_session(user)
         if (method, path) in (("POST", "/chat"), ("POST", "/session/end")):
             body, bad = self._read_json()
             if bad:
                 return bad
-            return self.service.chat(body, user) if path == "/chat" else self.service.end_session(body)
-        if path in ("/health", "/chat", "/memory", "/session/end"):
+            return self.service.chat(body, user) if path == "/chat" else self.service.end_session(body, user)
+        if path in ("/health", "/chat", "/memory", "/session/end") or (path == "/session" and self.service.cfg.hosted):
             return 405, error_body("method_not_allowed", f"{method} is not allowed on {path}")
         return 404, error_body("not_found", f"no such route: {path}")
 

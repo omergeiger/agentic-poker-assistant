@@ -1,7 +1,7 @@
 """Caller identity in hosted mode (DESIGN_HOSTED 3.5, H1): the `email` claim of the signature-verified IAP JWT.
 
 `X-Goog-Authenticated-User-Email` is never a source of identity; when present it must equal the verified email, otherwise
-the request is refused and `on_mismatch` is called (the caller traces `identity_mismatch`). Every failure returns None,
+the request is refused and `on_mismatch(verified_email)` is called (the caller traces `identity_mismatch`). Every failure returns None,
 which the handler turns into one identical `401 unauthenticated`. Header and claim values are never logged here.
 """
 from __future__ import annotations
@@ -26,7 +26,7 @@ def normalize_email(value: object) -> str | None:
     return email if len(email) <= MAX_EMAIL_CHARS and _EMAIL.fullmatch(email) else None
 
 
-def verified_email(headers, verifier: JwtVerifier, on_mismatch: Callable[[], None] = lambda: None) -> str | None:
+def verified_email(headers, verifier: JwtVerifier, on_mismatch: Callable[[str], None] = lambda email: None) -> str | None:
     """The verified, lowercased caller email, or None (fail closed). `headers` is any case-insensitive header mapping."""
     token = headers.get(JWT_HEADER)
     if not token:
@@ -46,6 +46,6 @@ def verified_email(headers, verifier: JwtVerifier, on_mismatch: Callable[[], Non
         if value.lower().startswith(EMAIL_PREFIX):
             value = value[len(EMAIL_PREFIX):]
         if value.strip().lower() != email:
-            on_mismatch()
+            on_mismatch(email)
             return None
     return email
