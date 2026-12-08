@@ -5,6 +5,14 @@ account, no cloud resource, no push, no spend. The only thing built is the conta
 (see "Local container check"), and it was removed afterwards. Prices below are approximate list prices recalled from
 public pricing pages and must be re-checked on the day the human picks a target; treat them as order-of-magnitude.
 
+> **Cycle 31 pointer (human A19):** the hosted multi-user design (Cloud Run, per-user auth, session ownership, limits, notice,
+> 30-day trace retention, increments and sign-off gate H-D7) is in `DESIGN_HOSTED.md`; where it differs from this baseline, it wins.
+>
+> **Price status (retrieved 2026-12-08):** every price in sections 3, 9 and 10 below was written from memory in cycle 29 and is
+> **unverified - not retrieved**. Only the Cloud Run, Secret Manager, Artifact Registry and Cloud Logging figures in
+> `DESIGN_HOSTED.md` section 10 carry a source URL and retrieval date (and those are second-hand search summaries, because the
+> pricing page fetches were truncated). Fly.io and AWS figures were not re-checked at all. Do not rely on any figure here.
+
 > **Cycle 30 update (human A18, pending approval):** the recommendation in section 3 (Fly.io, chosen because of the single-writer
 > file memory) and the persistence discussion in section 5 are under review. `PROPOSAL_MEMORY_AND_CLOUD.md` proposes running the hosted
 > service with `memory_backend: none` on Google Cloud Run (stateless, IAM-required invocation, max instances 1, traces to Cloud Logging
