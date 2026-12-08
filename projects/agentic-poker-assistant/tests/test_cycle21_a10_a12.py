@@ -49,23 +49,28 @@ def test_a10_second_run_allowed_with_4_39_left(tmp_path):
     assert pf.abort_line_usd == pytest.approx(4.387103) and pf.remaining_usd == pytest.approx(4.387103) and pf.warnings == ()
 
 
-def test_a10_run_refused_when_remaining_below_3x_last_cost(tmp_path):
-    cfg = ledger_of(tmp_path, 2.787103, 0.612897)          # total 3.40, remaining 1.60 < 1.838691
+def test_a14_3_three_x_last_cost_rule_is_lifted(tmp_path):
+    """A14-3: remaining 1.60 < 3 x last 0.612897 used to refuse; now the run may start (abort line = remaining)."""
+    cfg = ledger_of(tmp_path, 2.787103, 0.612897)          # total 3.40, remaining 1.60
+    assert check_eval_budget(cfg, 54, cfg.eval_spend_file) == pytest.approx(4.32)
+    pf = harness.preflight(cfg, 54, live=True)
+    assert pf.abort_line_usd == pytest.approx(1.60) and pf.remaining_usd == pytest.approx(1.60)
+    assert pf.warnings and "may abort early" in pf.warnings[0]
+
+
+def test_a14_3_boundary_no_longer_depends_on_last_cost(tmp_path):
+    for spent in (4.0, 4.01):
+        cfg = ledger_of(tmp_path, spent, 0.25)
+        assert check_eval_budget(cfg, 54, cfg.eval_spend_file) == pytest.approx(4.32)
+
+
+def test_a14_3_cap_crossing_run_is_still_refused_with_zero_calls_and_spend_kept(tmp_path):
+    cfg = ledger_of(tmp_path, 5.0)                          # cumulative cap used up: refused before any call
     before = cfg.eval_spend_file.read_bytes()
     llm = ScriptedLLM([])
-    with pytest.raises(PreflightError, match="3 x"):
+    with pytest.raises(PreflightError, match="used up"):
         run_eval(cfg, "live", approved=True, llm=llm)
-    with pytest.raises(ConfigError):
-        check_eval_budget(cfg, 54, cfg.eval_spend_file)
     assert llm.calls == [] and cfg.eval_spend_file.read_bytes() == before
-
-
-def test_a10_boundary(tmp_path):
-    cfg = ledger_of(tmp_path, 4.0, 0.25)                    # remaining 0.75 = 3 x 0.25 exactly
-    assert check_eval_budget(cfg, 54, cfg.eval_spend_file) == pytest.approx(4.32)
-    cfg = ledger_of(tmp_path, 4.01, 0.25)                   # one cent less
-    with pytest.raises(ConfigError):
-        check_eval_budget(cfg, 54, cfg.eval_spend_file)
 
 
 def test_a10_first_run_keeps_worst_case_rule(tmp_path):
@@ -84,7 +89,7 @@ def test_a10_uses_last_line_not_the_mean(tmp_path):
     assert last_run_cost(cfg.eval_spend_file) == pytest.approx(0.61)
     cfg.eval_spend_file.write_text(cfg.eval_spend_file.read_text() + "\n\n")             # trailing blank lines ignored
     assert last_run_cost(cfg.eval_spend_file) == pytest.approx(0.61)
-    cfg = ledger_of(tmp_path, 2.0, 1.0, 0.30)           # remaining 1.70: 3 x last (0.90) ok, 3 x mean or max would refuse
+    cfg = ledger_of(tmp_path, 2.0, 1.0, 0.30)           # remaining 1.70
     assert check_eval_budget(cfg, 54, cfg.eval_spend_file) == pytest.approx(4.32)
 
 

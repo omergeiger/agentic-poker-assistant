@@ -30,6 +30,9 @@ eval_spend_file: data/eval_spend.jsonl
 golden_set_file: eval/golden_set.yaml
 log_level: INFO
 llm_mode: live
+# Live-play policy (A15): 'warn' answers a live-play question like any other and always ends the reply with a fixed
+# study-advisor notice; 'refuse' refuses it (D1). The eval harness always runs with 'refuse'. Env: PSA_LIVE_PLAY_POLICY.
+live_play_policy: warn
 # Memory (DESIGN 4.4, 4.5): session bound and the post-session store.
 memory_file: data/memory/memory.jsonl
 memory_max_hands: 3

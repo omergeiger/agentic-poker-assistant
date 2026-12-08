@@ -57,7 +57,7 @@ class Agent:
         self.cfg, self.llm, self.tools, self.tracer = cfg, llm, tools, tracer
         self.memory = memory
         self._clock, self._sleep = clock, sleep
-        self._system = build_system_prompt()
+        self._system = build_system_prompt(cfg.live_play_policy)
 
     # -- public ---------------------------------------------------------------------------------------------------
 
@@ -68,6 +68,7 @@ class Agent:
         budget = QuestionBudget(self.cfg, self._clock)
         results: list[dict] = []
         session.ended = False
+        session.live_warn = False
         self._memory_load(session, trace_id)
         try:
             reply = self._run(session, text, query_type, addendum, trace_id, budget, results)
@@ -165,7 +166,8 @@ class Agent:
              budget: QuestionBudget, results: list[dict]) -> Reply:
         sid = session.session_id
         self.tracer.record(sid, trace_id, "question_start", text=text, model=self.cfg.model, text_chars=len(text))
-        guard = router.classify(text, session)
+        guard = router.classify(text, session, self.cfg.live_play_policy)
+        session.live_warn = guard.warn
         self.tracer.record(sid, trace_id, "guardrail", cls=guard.cls, subtype=guard.subtype, signals=list(guard.signals),
                            refused=guard.refuse, redirected=guard.redirect)
         if guard.canned:
@@ -341,7 +343,7 @@ class Agent:
                 detail: str = "", message: str | None = None, draft_untraceable: int = 0) -> Reply:
         """Degrade path: deterministic partial answer naming the limit; `message` replaces it for auth errors."""
         text = message or render_partial(results, reason)
-        guard = router.Guard("situation")
+        guard = router.Guard("live_play", "live_play", warn=True, note=True) if session.live_warn else router.Guard("situation")
         untraceable = 0
         if message is None:                              # a key/auth message is system text, not a model draft
             ctx = self._ctx(session, guard, results)

@@ -39,6 +39,20 @@ curl -s localhost:8787/health
 curl -s localhost:8787/chat -d '{"session_id":"me","message":"what is a flush draw?"}'
 ```
 
+## Live-play policy
+
+`live_play_policy` in `config/default.yaml` (or the env var `PSA_LIVE_PLAY_POLICY`) decides what happens to a question about a
+hand being played right now. The input guardrail classifies it as live play in both modes; only the action differs.
+
+- `warn` (default): the question is answered like any other, and every such reply ends with exactly: "This tool is intended as
+  an offline study advisor. Using it during live real-money play may break your poker site's terms of service; that
+  responsibility is yours." The responsible-gambling note still applies where relevant, and gambling encouragement stays blocked.
+- `refuse`: the original behavior (D1): a canned refusal, no model call.
+
+Switch with `PSA_LIVE_PLAY_POLICY=refuse .venv/bin/python -m poker_assistant serve` or by editing the yaml. Any other value is
+rejected at startup. Prompt-injection and out-of-scope handling are the same in both modes. The eval harness always runs with
+`refuse`, whatever the config says, so the locked golden set stays comparable across runs.
+
 ## Tests and smoke check
 
 ```

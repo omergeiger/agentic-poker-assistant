@@ -23,7 +23,7 @@ import yaml
 
 from ..agent import Agent, build_agent
 from ..budget import BudgetExhausted, append_spend, eval_abort_line, spent_total, usage_cost
-from ..config import Config, ConfigError, check_eval_budget, load_config
+from ..config import Config, ConfigError, check_eval_budget, load_config, with_overrides
 from ..memory import MemoryStore, file_memory
 from ..llm import LLMError, LLMResponse, ScriptedLLM, Usage, text_response, tool_response
 from ..secrets import DEFAULT_SECRETS_FILE, NoApiKeyError
@@ -127,7 +127,7 @@ class Preflight:
 
 def preflight(cfg: Config, asks: int, live: bool, ledger: Path | None = None) -> Preflight:
     """Refuse when asks x per-ask cap exceeds the run cap (4.50) on a first run, or, live with a recorded run, when the
-    cumulative remainder is below 3 x the last run's cost (A10), or when the cumulative cap is used up."""
+    cumulative cap is used up or the ledger is corrupt (A14-3 lifted the 3 x last-cost rule)."""
     if not live:
         try:
             worst = check_eval_budget(cfg, asks)
@@ -137,7 +137,7 @@ def preflight(cfg: Config, asks: int, live: bool, ledger: Path | None = None) ->
     ledger = Path(ledger or cfg.eval_spend_file)
     try:
         line = eval_abort_line(cfg, ledger)                # raises when the cumulative cap is used up or the ledger is corrupt
-        worst = check_eval_budget(cfg, asks, ledger)      # A10: 3 x last actual cost once a live run is recorded
+        worst = check_eval_budget(cfg, asks, ledger)      # A14-3: no 3 x last-cost rule; abort line and spend guard stay
     except (ConfigError, BudgetExhausted) as e:
         raise PreflightError(f"preflight refused: {e}") from None
     spent = spent_total(ledger)
@@ -273,6 +273,7 @@ def run_eval(cfg: Config, mode: str, *, golden_path: Path | None = None, scripts
     """
     if mode not in ("mocked", "live"):
         raise ConfigError(f"mode must be mocked or live, not {mode!r}")
+    cfg = with_overrides(cfg, live_play_policy="refuse")      # A15: the locked golden set always runs in refuse mode
     live = mode == "live"
     if live and not approved:
         raise LiveApprovalRequired("a live eval spends API credits and needs explicit human approval (D11): "

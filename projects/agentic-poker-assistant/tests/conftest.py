@@ -8,6 +8,27 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
+import functools  # noqa: E402
+
+from poker_assistant import config as _config  # noqa: E402
+
+# A15: the shipped default of live_play_policy is `warn`. Every pre-existing test was written for the refusal behavior
+# (D1), so the suite loads configs with `refuse` unless a test sets the policy itself (env var, or with_overrides).
+# `load_config.__wrapped__` is the real loader; tests/test_live_play_policy.py checks the shipped default through it.
+_real_load_config = _config.load_config
+
+
+@functools.wraps(_real_load_config)
+def _load_config_refuse(env=None, *args, **kw):
+    import os
+    base = os.environ if env is None else env
+    if "PSA_LIVE_PLAY_POLICY" not in base:
+        base = {**base, "PSA_LIVE_PLAY_POLICY": "refuse"}
+    return _real_load_config(base, *args, **kw)
+
+
+_config.load_config = _load_config_refuse
+
 from poker_assistant.native_build import build_native  # noqa: E402
 from poker_assistant.table_build import generate_all  # noqa: E402
 from poker_assistant.table_spec import DEFAULT_SOURCE_DIR, DEFAULT_TABLES_DIR  # noqa: E402

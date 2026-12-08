@@ -12,6 +12,7 @@ from typing import Mapping
 
 import yaml
 
+from .prompts import LIVE_PLAY_POLICIES
 from .table_spec import PROJECT_ROOT
 
 DEFAULT_CONFIG_FILE = PROJECT_ROOT / "config" / "default.yaml"
@@ -20,6 +21,7 @@ THINKING_MODES = ("between_tools", "adaptive")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 BETWEEN_TOOLS_EFFORTS = ("low", "medium", "high")
 MEMORY_BACKENDS = ("mcp", "file")
+DEFAULT_LIVE_PLAY_POLICY = "warn"
 KEEP_TURNS = 4   # user turns always kept verbatim by the session bound (DESIGN 4.4)
 
 
@@ -71,6 +73,7 @@ class Config:
     host: str = "127.0.0.1"
     port: int = 8787
     session_ttl_s: float = 3600.0
+    live_play_policy: str = DEFAULT_LIVE_PLAY_POLICY   # refuse | warn (A15); the eval harness always uses refuse
 
 
 # key -> (env var, caster)
@@ -136,6 +139,8 @@ def load_config(env: Mapping[str, str] | None = None, path: Path = DEFAULT_CONFI
     for key in ("tables_dir", "trace_dir", "concepts_file", "native_bin", "eval_spend_file", "golden_set_file", "memory_file"):
         p = Path(values[key])
         values[key] = p if p.is_absolute() else Path(root) / p
+    policy = env["PSA_LIVE_PLAY_POLICY"] if "PSA_LIVE_PLAY_POLICY" in env else raw.get("live_play_policy", DEFAULT_LIVE_PLAY_POLICY)
+    values["live_play_policy"] = policy if isinstance(policy, str) else repr(policy)
     cfg = Config(root=Path(root), **values)
     validate(cfg)
     return cfg
@@ -163,6 +168,8 @@ def validate(cfg: Config) -> None:
         raise ConfigError("model must not be empty")
     if cfg.llm_mode not in LLM_MODES:
         raise ConfigError(f"llm_mode must be one of {LLM_MODES}")
+    if cfg.live_play_policy not in LIVE_PLAY_POLICIES:
+        raise ConfigError(f"live_play_policy must be one of {LIVE_PLAY_POLICIES}, not {cfg.live_play_policy!r}")
     if cfg.thinking_mode not in THINKING_MODES:
         raise ConfigError(f"thinking_mode must be one of {THINKING_MODES}")
     if cfg.effort not in EFFORTS:
@@ -188,25 +195,19 @@ def count_asks(golden_set_file: Path) -> int:
 
 
 def check_eval_budget(cfg: Config, asks: int | None = None, ledger: Path | None = None) -> float:
-    """Run-level preflight (A10). Without a recorded live run: the worst case (asks x per-ask cap) must not exceed the
-    abort line, and that worst case is returned. With a ledger holding one or more runs: the run is allowed only when
-    the cumulative cap still has `remaining >= 3 x` the last run's actual cost (last non-blank line of the ledger);
-    the returned value is the worst case, for reporting. A corrupt ledger raises `BudgetExhausted` (never a reset).
-    Nothing here writes the ledger or calls the API."""
-    from .budget import BudgetExhausted, last_run_cost, spent_total   # budget imports Config from this module
+    """Run-level preflight (A14-3). Without a recorded live run: the worst case (asks x per-ask cap) must not exceed the
+    abort line, and that worst case is returned. With a ledger holding one or more runs the former A10 rule (remaining
+    >= 3 x the last run's cost) is lifted: the run may start, and the worst case is returned for reporting. What stays
+    hard is enforced elsewhere in code: the per-call guard against `eval_total_cap_usd`, the abort line, the per-ask cap
+    and the spend-file rules (`eval_abort_line` refuses when nothing is left; a corrupt ledger raises `BudgetExhausted`,
+    never a reset). Nothing here writes the ledger or calls the API."""
+    from .budget import last_run_cost   # budget imports Config from this module
     asks = count_asks(cfg.golden_set_file) if asks is None else asks
     worst = round(asks * cfg.cost_cap_usd, 6)
-    last = last_run_cost(ledger) if ledger is not None else None
-    if last is None:
-        if worst > cfg.eval_cost_cap_usd:
-            raise ConfigError(f"{asks} asks x ${cfg.cost_cap_usd:.2f} = ${worst:.2f} exceeds the eval cap "
-                              f"${cfg.eval_cost_cap_usd:.2f}")
-        return worst
-    remaining = round(cfg.eval_total_cap_usd - spent_total(ledger), 6)
-    need = round(3 * last, 6)
-    if remaining < need:
-        raise ConfigError(f"remaining ${remaining:.2f} of the ${cfg.eval_total_cap_usd:.2f} cumulative cap is below 3 x the "
-                          f"last run's cost (3 x ${last:.6f} = ${need:.6f}); no live run")
+    last = last_run_cost(ledger) if ledger is not None else None     # also validates the ledger (corrupt -> BudgetExhausted)
+    if last is None and worst > cfg.eval_cost_cap_usd:
+        raise ConfigError(f"{asks} asks x ${cfg.cost_cap_usd:.2f} = ${worst:.2f} exceeds the eval cap "
+                          f"${cfg.eval_cost_cap_usd:.2f}")
     return worst
 
 

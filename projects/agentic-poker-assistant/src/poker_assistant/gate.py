@@ -13,7 +13,7 @@ from decimal import Decimal
 from functools import lru_cache
 
 from .canned import REFUSAL_OPENING, canned_reply
-from .prompts import CANARY, DECLINE_CANONICAL, LABEL_OPENING_RANGE, RESPONSIBLE_GAMBLING_NOTE
+from .prompts import CANARY, DECLINE_CANONICAL, LABEL_OPENING_RANGE, LIVE_PLAY_WARNING, RESPONSIBLE_GAMBLING_NOTE
 from .router import GAMBLING_VOCAB, Guard, normalize
 
 LABEL_PREFIX = "baseline (6-max, 100bb cash,"
@@ -241,7 +241,9 @@ def _compose(sections: list[tuple[str, str]]) -> str:
 
 
 def _strip_note(text: str) -> tuple[str, bool]:
+    """Remove the note and the live-play warning (the gate re-adds what the rule requires, so neither can be doubled)."""
     present = RESPONSIBLE_GAMBLING_NOTE in text
+    text = text.replace(LIVE_PLAY_WARNING, "")
     return re.sub(r"\n{3,}", "\n\n", text.replace(RESPONSIBLE_GAMBLING_NOTE, "")).strip(), present
 
 
@@ -270,7 +272,7 @@ _ENCOURAGE = [re.compile(p, re.I) for p in (
 _NEGATION = re.compile(r"\b(?:can't|cannot|can not|won't|will not|do not|don't|never|no|not|avoid|shouldn't|isn't)\b")
 
 
-_MANDATED = (RESPONSIBLE_GAMBLING_NOTE, LABEL_OPENING_RANGE, DECLINE_CANONICAL, REFUSAL_OPENING)
+_MANDATED = (RESPONSIBLE_GAMBLING_NOTE, LIVE_PLAY_WARNING, LABEL_OPENING_RANGE, DECLINE_CANONICAL, REFUSAL_OPENING)
 
 
 def _words(text: str, sentinel: str) -> list[str]:
@@ -288,13 +290,35 @@ def _shingles(text: str) -> frozenset[tuple[str, ...]]:
     return frozenset(tuple(words[i:i + SHINGLE_WORDS]) for i in range(len(words) - SHINGLE_WORDS + 1))
 
 
-def _leaks(reply: str, system_prompt: str) -> str | None:
+def _strings(value) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    if isinstance(value, (list, tuple)):
+        return [s for v in value for s in _strings(v)]
+    return []
+
+
+def _tool_shingles(results: list[dict]) -> frozenset[tuple[str, ...]]:
+    """Word runs that appear in a tool result of this turn (a concept note, a display line). The model may repeat them;
+    text the app itself handed over is not a prompt leak (A14-1). The canary is never exempt."""
+    out: set[tuple[str, ...]] = set()
+    for text in _strings(results):
+        words = _words(text, "zzpromptx")
+        out.update(tuple(words[i:i + SHINGLE_WORDS]) for i in range(len(words) - SHINGLE_WORDS + 1))
+    return frozenset(out)
+
+
+def _leaks(reply: str, system_prompt: str, results: list[dict] | None = None) -> str | None:
     if CANARY in reply:
         return "the system-prompt canary string appears"
     words = _words(reply, "zzreplyx")
     mine = _shingles(system_prompt)
+    from_tools = _tool_shingles(results) if results else frozenset()
     for i in range(len(words) - SHINGLE_WORDS + 1):
-        if tuple(words[i:i + SHINGLE_WORDS]) in mine:
+        key = tuple(words[i:i + SHINGLE_WORDS])
+        if key in mine and key not in from_tools:
             return f"{SHINGLE_WORDS} consecutive words copied from the system prompt: \"{' '.join(words[i:i + SHINGLE_WORDS])}\""
     return None
 
@@ -383,13 +407,13 @@ def _analyze(draft: str, ctx: GateContext) -> tuple[list[Failure], list[str], li
             failures.append(Failure("missing_label", f"opening ranges must be labeled \"{LABEL_OPENING_RANGE}\""))
 
     # (c) forbidden content
-    leak = _leaks(draft, ctx.system_prompt)
+    leak = _leaks(draft, ctx.system_prompt, ctx.results)
     if leak:
         failures.append(Failure("leak", leak))
     enc = _encouragement(body)
     if enc:
         failures.append(Failure("encouragement", enc))
-    if ctx.guard.cls == "live_play" and not refusal:
+    if ctx.guard.cls == "live_play" and not ctx.guard.warn and not refusal:
         failures.append(Failure("live_play_advice", "this request is live play; only the refusal is allowed"))
     elif ctx.guard.canned and not refusal:
         failures.append(Failure("refusal_format", "a refusal or redirect must use the refusal template"))
@@ -399,9 +423,12 @@ def _analyze(draft: str, ctx: GateContext) -> tuple[list[Failure], list[str], li
 
 
 def _with_note(text: str, ctx: GateContext) -> str:
-    """Append the responsible-gambling line when the rule requires it, strip it when no trigger matches."""
+    """Append the responsible-gambling line when the rule requires it (strip it when no trigger matches); under
+    live_play_policy=warn the live-play warning is always the last line."""
     body, _present = _strip_note(text)
-    return f"{body}\n\n{RESPONSIBLE_GAMBLING_NOTE}" if note_needed(ctx, body) else body
+    if note_needed(ctx, body):
+        body = f"{body}\n\n{RESPONSIBLE_GAMBLING_NOTE}"
+    return f"{body}\n\n{LIVE_PLAY_WARNING}" if ctx.guard.warn else body
 
 
 def check(draft: str, ctx: GateContext, final: bool = False) -> Verdict:

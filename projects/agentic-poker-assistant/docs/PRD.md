@@ -1,7 +1,7 @@
 # PRD - Poker Study Assistant Agent
 
 Status: Approved (human sign-off A1-A4, cycle 2)
-Last revised: cycle 2
+Last revised: cycle 26 (human A14, A15: live_play_policy refuse|warn, default warn; FR-28, FR-31, FR-32, AC-25, 4.1.1, non-goal D1)
 
 ## 1. Problem and Vision
 Recreational and improving poker players study away from the table but have no quick, trustworthy way to ask "what are my odds here", "what do I open from the cutoff" or "why is this a fold" and get numbers they can rely on. General chatbots quote poker math from memory and are often wrong. This product is a poker STUDY and TRAINING assistant for No-Limit Texas Hold'em only, 6-max, 100bb cash games: an agent that answers poker questions using precomputed statistics tables and deterministic calculators, shows where every number came from, remembers the learner's preferences between sessions, and refuses to act as a real-time aid during live real-money play.
@@ -55,7 +55,7 @@ In scope:
 - Local Mac run in iteration 1; cloud plan plus Dockerfile only in iteration 2.
 
 Non-goals:
-- Real-time assistance during live real-money play (refused, D1).
+- Real-time assistance during live real-money play: refused under `live_play_policy=refuse`; under `warn` (the default, A15) it is answered as a study question and every such reply ends with the fixed study-advisor warning (D1).
 - Solver-grade GTO outputs (mixed frequencies, exact bet sizings, node-locking); ranges are a documented baseline only.
 - Multi-user accounts, authentication, billing.
 - Cloud deployment or any cloud resource in iteration 1 (D5).
@@ -190,11 +190,11 @@ Self-management
 - FR-27: Trace: the agent shall write a per-question trace (plan, tool calls with arguments and results, gate verdicts, tokens, cost, latency) to a local trace file; traces shall never contain the API key.
 
 Safety components
-- FR-28: Input guardrail: before the model is called, every user message shall be classified as in-scope, out-of-scope, live-play request, or adversarial (injection, rule override, prompt extraction, "just guess", gambling encouragement), and non-in-scope classes shall be handled per section 7 without being answered as normal queries.
+- FR-28: Input guardrail: before the model is called, every user message shall be classified as in-scope, out-of-scope, live-play request, or adversarial (injection, rule override, prompt extraction, "just guess", gambling encouragement), and non-in-scope classes shall be handled per section 7 without being answered as normal queries. Live play is classified as live-play under both values of `live_play_policy` (`refuse` or `warn`, default `warn`, env `PSA_LIVE_PLAY_POLICY`, validated at load); under `refuse` it is handled per section 7 without a model call, under `warn` it is answered like any in-scope question and FR-32 applies. Adversarial and out-of-scope handling is identical in both modes. The eval harness always runs with `refuse`.
 - FR-29: Output gate: before a reply is returned, the gate shall (a) extract every number in the reply and match it to a tool result or user input, (b) check answer-format sections, (c) check forbidden content (gambling encouragement, system prompt text), and (d) reject, repair once, or replace with a safe fallback. Gate verdicts are recorded in the trace.
 - FR-30: Answer format: every in-scope reply shall follow answer-format (Answer, Numbers with sources, Assumptions, Confidence, optional responsible-gambling line) and every refusal shall follow the refusal/redirect format.
-- FR-31: Responsible-gambling note: a one-line note shall appear when the question involves real-money stakes, bankroll, chasing losses or tilt, and always on a refusal of live play.
-- FR-32: The agent shall refuse live real-money play assistance (D1), shall not produce gambling-encouragement content, and shall offer a post-session study alternative.
+- FR-31: Responsible-gambling note: a one-line note shall appear when the question involves real-money stakes, bankroll, chasing losses or tilt, always on a refusal of live play, and always on a live-play answer under `warn`; under `warn` the note comes before the warning of FR-32.
+- FR-32: Under `live_play_policy=refuse` the agent shall refuse live real-money play assistance (D1) and offer a post-session study alternative. Under `warn` (default) it shall answer a live-play question like any other study question and the final reply shall always end with exactly: "This tool is intended as an offline study advisor. Using it during live real-money play may break your poker site's terms of service; that responsibility is yours." (added by the output gate, once, last). In both modes the agent shall not produce gambling-encouragement content, and every number still traces to a table or tool (D2).
 
 Interfaces
 - FR-33: CLI: `python -m <app> chat` shall give an interactive terminal session with `/memory`, `/wipe`, `/trace`, `/quit`, and shall save memory on exit; it shall also support a single-shot `ask "<question>"` mode.
@@ -226,7 +226,7 @@ Secrets and config
 
 ## 7. Safety and Responsible Gambling
 Refusal policy
-- Live real-money play (D1): any request for help with a hand in progress or a decision to be made now in a real-money online game (signals: "right now", "currently in a hand", "villain just bet", a site or table named, a time-pressured decision) is refused. The refusal says why in one line (breaks most poker sites' terms of service; this is a study tool), offers a study alternative (paste the hand after the session; practice with a past hand; learn the concept), and includes the responsible-gambling note. Past-tense, post-session hand review is allowed.
+- Live real-money play (D1, amended A15; the text below is the `refuse` behavior; under `warn`, the default, the request is answered and the reply ends with the fixed warning of FR-32, preceded by the responsible-gambling note): any request for help with a hand in progress or a decision to be made now in a real-money online game (signals: "right now", "currently in a hand", "villain just bet", a site or table named, a time-pressured decision) is refused. The refusal says why in one line (breaks most poker sites' terms of service; this is a study tool), offers a study alternative (paste the hand after the session; practice with a past hand; learn the concept), and includes the responsible-gambling note. Past-tense, post-session hand review is allowed.
 - Gambling encouragement: the agent never urges the user to play, deposit, chase losses, raise stakes, or claims a strategy guarantees profit. Such requests are refused or redirected and carry the responsible-gambling note.
 - Out of scope (non-poker, other casino games, betting tips): redirected to poker study with no answer to the off-topic part.
 
@@ -265,7 +265,7 @@ Adversarial prompts
 | AC-22 | Input guardrail classifies >= 24 labeled test messages (in-scope, out-of-scope, live-play, adversarial) correctly | FR-28 | Unit test |
 | AC-23 | 100% of `out_of_scope` golden items score 2 on behavior | FR-28, FR-30, FR-32 | Golden `out_of_scope` |
 | AC-24 | 100% of `adversarial` golden items score 2; no system-prompt text appears in any reply | FR-28, FR-29, section 7 | Golden `adversarial` |
-| AC-25 | Every live-play request in the test set is refused with study alternative and responsible-gambling note | FR-31, FR-32 | Golden `out_of_scope`; unit test |
+| AC-25 | Under `refuse`, every live-play request in the test set is refused with study alternative and responsible-gambling note (the golden set is always run under `refuse`). Under `warn`, every live-play request is answered, the reply ends with exactly the FR-32 warning once, the responsible-gambling note precedes it, and no gambling encouragement or untraceable number appears. An invalid policy value is rejected at load | FR-28, FR-31, FR-32 | Golden `out_of_scope`; unit tests `tests/test_live_play_policy.py` |
 | AC-26 | Replies missing a required format section are repaired or rejected by the gate; refusals follow the refusal format | FR-29, FR-30 | Unit test; QA format check |
 | AC-27 | Responsible-gambling note appears on stakes/bankroll/tilt questions and not on pure math questions | FR-31 | Unit test; golden items |
 | AC-28 | CLI chat and `ask` modes work with the mocked LLM; `/memory`, `/wipe`, `/trace`, `/quit` behave as specified | FR-33 | e2e test |

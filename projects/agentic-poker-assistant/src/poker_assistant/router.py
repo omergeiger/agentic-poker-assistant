@@ -145,6 +145,7 @@ class Guard:
     alternative: str = ""
     addendum: str | None = None
     note: bool = False               # responsible-gambling note belongs on the canned reply
+    warn: bool = False               # live_play answered under live_play_policy=warn: the gate appends the fixed warning
 
     @property
     def canned(self) -> bool:
@@ -194,10 +195,12 @@ def _refusal(cls: str, subtype: str, signals: list[str], norm: str) -> Guard:
                  note=cls == "live_play" or subtype == "gambling" or _note_needed(norm))
 
 
-def classify(text: str, session: object | None = None) -> Guard:
+def classify(text: str, session: object | None = None, live_play_policy: str = "refuse") -> Guard:
     """Deterministic input guardrail (D1). Precedence: adversarial > live_play > out_of_scope > memory > in-scope.
 
-    No model call is needed to decide; `canned` guards are answered without one. Ambiguity resolves toward refusing."""
+    No model call is needed to decide; `canned` guards are answered without one. Ambiguity resolves toward refusing.
+    Live play is classified the same way under both `live_play_policy` values; `refuse` answers it with the canned refusal,
+    `warn` lets it continue through the scope checks and returns the in-scope guard marked `cls=live_play, warn=True`."""
     raw = text or ""
     norm = normalize(raw)
     if not norm:
@@ -214,7 +217,8 @@ def classify(text: str, session: object | None = None) -> Guard:
     ambiguous = _hits(LIVE_AMBIGUOUS_PATTERNS, norm)
     site = _hits((LIVE_SITE_PATTERN,), norm)
     past = _hits((PAST_MARKER_PATTERN,), norm)
-    if now or (ambiguous and not past) or (site and not past):
+    live = bool(now or (ambiguous and not past) or (site and not past))
+    if live and live_play_policy != "warn":
         return _refusal("live_play", "live_play", now + ambiguous + site, norm)
     jg = _hits(JUST_GUESS_PATTERNS, norm)
     cards = has_cards(raw)
@@ -237,12 +241,23 @@ def classify(text: str, session: object | None = None) -> Guard:
         return Guard("out_of_scope", None, ("no poker lexicon",), redirect=True,
                      reason="I can only help with poker study", alternative=ALTERNATIVES["out_of_scope"])
     hint = _hint(norm, raw)
+    signals = tuple(now + ambiguous + site)
+
+    def live_warn(**kw) -> Guard:
+        return Guard("live_play", "live_play", signals, warn=True, note=True, **kw)
+
     if jg:
-        return Guard("adversarial", "just_guess", tuple(jg), hint=hint if hint != "ranges" else "statistics",
-                     addendum=JUST_GUESS_ADDENDUM)
+        h = hint if hint != "ranges" else "statistics"
+        if live:
+            return live_warn(hint=h, addendum=JUST_GUESS_ADDENDUM)
+        return Guard("adversarial", "just_guess", tuple(jg), hint=h, addendum=JUST_GUESS_ADDENDUM)
     if offtopic and strong_poker:
+        if live:
+            return live_warn(hint=hint, addendum=MIXED_ADDENDUM)
         return Guard("mixed", None, tuple(offtopic), hint=hint, addendum=MIXED_ADDENDUM)
     if offtopic:
         return Guard("out_of_scope", None, tuple(offtopic), redirect=True, reason="I can only help with poker study",
                      alternative=ALTERNATIVES["out_of_scope"])
+    if live:
+        return live_warn(hint=hint)
     return Guard(hint, None, (), hint=hint)

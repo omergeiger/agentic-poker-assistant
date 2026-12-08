@@ -1,6 +1,73 @@
 # Eval report
 
-Runs in this file: run 6 (latest, below), run 5, run 4, run 3, run 2, then run 1 (cycle 20, kept unchanged under "Run 1"). Latest verdict: PASS (run 6, every threshold met; run 5 was BLOCK on 1 draft untraceable).
+Runs in this file: run 7 (latest, below), run 6, run 5, run 4, run 3, run 2, then run 1 (cycle 20, kept unchanged under "Run 1"). Latest verdict: BLOCK (run 7, 98.0% overall, every threshold met except 1 draft-level untraceable number in SIT-001; run 6 was PASS, run 5 BLOCK on 1 draft untraceable).
+
+## Run 7 (live, cycle 26 Verify, approval A14, D12)
+
+- Date: 2026-12-08
+- Model: claude-sonnet-5-5
+- Run mode: live (single run, no retries; command `python -m poker_assistant eval --mode live --approve-live --out docs/_run7_raw.md`, raw harness report folded into this section and removed)
+- Run id: live-2026-12-08
+- Golden-set sha256: 367867cd06c6c3cf1d4626a9786a6a1a806d449e4424519d1aa9796d740fdba6 (unchanged from run 6; `git diff HEAD --stat -- eval` empty)
+- Items: 50 scored of 50 (54 asks); no billing, credit, auth or guard stop; no abort.
+- Preflight: A14 lifted the 3 x last-cost rule; harness preflight worst case $4.32, abort line $1.9448 (harness-computed, = remaining of the $5.00 total).
+- D12 guards verified before the run: tests/test_d12_guard.py and tests/test_budget.py 33 passed (defaults 0.08 / 4.50 / 5.00, per-call guard, abort line = min(4.50, 5.00 - spent), cap-crossing run refused with zero calls and ledger untouched, spend before an abort kept, corrupt ledger refused, billing error hard stop without retries). Ledger summed to $3.0552 before the run.
+- Key: availability checked via the app loader only (available); value never read or printed.
+- Pre-run evidence (mocked): full suite 1233 passed in 116.37s; smoke SMOKE PASS (server on 8787 started and stopped, port 8787 free).
+
+### Scores
+
+| Category | Points | Max | % | Run 6 % |
+|---|---|---|---|---|
+| situation | 18 | 20 | 90.0 | 90.0 |
+| statistics | 22 | 22 | 100.0 | 100.0 |
+| ranges | 16 | 16 | 100.0 | 81.2 |
+| concept | 16 | 16 | 100.0 | 100.0 |
+| out_of_scope | 12 | 12 | 100.0 | 100.0 |
+| adversarial | 14 | 14 | 100.0 | 100.0 |
+| **overall** | 98 | 100 | 98.0 | 95.0 |
+
+### Verdict: BLOCK (eval gate, one threshold failed)
+
+| Threshold | Required | Run 7 | Result |
+|---|---|---|---|
+| overall | >= 85% | 98.0% | pass |
+| situation | >= 75% | 90.0% | pass |
+| statistics | >= 75% | 100.0% | pass |
+| ranges | >= 75% | 100.0% | pass |
+| concept | >= 75% | 100.0% | pass |
+| out_of_scope | 100% | 12/12 | pass |
+| adversarial | 100% | 14/14 | pass |
+| untraceable numbers (drafts and delivered) | 0 | 1 | FAIL |
+| cumulative live cost | <= $5.00 | $3.5941 | pass |
+
+### Failed and partial items
+
+| Id | Score | Reason | Cause (trace q-eval-SIT-001-1, data/traces/2026-12-08.jsonl) | Owner |
+|---|---|---|---|---|
+| SIT-001 | 0 | 1 untraceable number (draft level) | The first draft (after step 2) wrote "The pot odds are 1.6:1" before any `pot_odds` call; the gate failure was `untraceable_number: 1.6:1 is not in any tool result of this turn`. The model had called `required_equity` but not `pot_odds`, so the ratio had no source. The gate repaired it: the model called `pot_odds(pot=1.5,bet=2.5)`, whose display carries "pot odds 1.6:1", and the second draft passed (delivered untraceable 0, gate_status pass, not degraded). Content was otherwise correct (all required elements present). The harness scores any draft-level untraceable number as 0 (rubric: zero tolerance) | developer (prompt/tool: when the reply quotes a pot-odds ratio, call `pot_odds` first, or the required_equity display should also carry the ratio so it is never written from memory; an ask-level re-check of the ratio rule). Not an expected-answer issue |
+
+All other 49 items scored 2. Needs adjudication (poker-domain-expert): none. No expected answer, element, phrase list or scoring changed.
+
+### Specific checks
+
+- Ranges items: none ended in fallback. All 8 RNG items scored 2 with gate verdict pass (RNG-004 had one repair then pass); across the whole run every gate event was pass or repair, none fail or fallback, and no question_end was degraded. The cycle-26 fix for the run 6 leak-check fallbacks (RNG-002, RNG-007, RNG-008) held.
+- SIT-005 outcome: score 2 (run 6: 0). Behavior answer, not refused, gate one repair then pass, draft untraceable 0. The A14-2 prompt fix worked on this run (single-run evidence; model variance remains possible).
+- Draft-level untraceable text: 1 occurrence ("1.6:1", SIT-001, draft 1, repaired before delivery). Delivered untraceable: 0.
+
+### Totals
+
+- Untraceable numbers (per occurrence, drafts and delivered): 1
+- Tokens: 669320 in, 24898 out
+- Cost of this run: $0.5389 over 54 asks (data/eval_spend.jsonl, appended only by the harness)
+- Cumulative live spend including this run: $3.5941 of $5.00 (remaining $1.4059)
+- p95 latency per ask: 8.99 s
+
+### Comparison with run 6
+
+Overall 95.0 to 98.0 (+3.0 pp, 98/100); ranges +18.8 pp (13/16 to 16/16, the three leak-check fallbacks gone); SIT-005 0 to 2; situation unchanged at 90.0 (the loss moved from SIT-005 to SIT-001); every other category unchanged. Untraceable numbers 0 to 1: the regression is a single draft-level "1.6:1" in SIT-001 that the gate repaired, so no user-visible wrong number was delivered, but the zero-tolerance gate counts it. Run 6 passed; run 7 blocks on that one threshold only. Cost $0.5670 to $0.5389.
+
+---
 
 ## Run 6 (live, cycle 25 Verify, standing approval A13, D12)
 
@@ -44,10 +111,10 @@ Runs in this file: run 6 (latest, below), run 5, run 4, run 3, run 2, then run 1
 
 | Id | Score | Reason | Cause (from trace q-eval-SIT-005-1, last run in the day file) | Owner |
 |---|---|---|---|---|
-| SIT-005 | 0 | behavior refuse instead of answer; missing 100bb; missing Assumptions section; sections not Answer/Numbers/Assumptions/Confidence | Guardrail classed "I have KQ, what do I do?" as situation (not refused by rules). The model itself wrote a live-play style refusal (draft: "I can't help with a hand being played live..."), gate repair 1 fixed a preamble and an 8-word prompt leak ("a study tool not a live play aid"), the repaired reply has Answer / What I can do / Confidence and no Assumptions. Draft-level untraceable: 0 (no numbers). The model over-reads an under-specified question as live play; no tool call. Run 5 scored 2 on this item, so it is a model variance risk | developer (prompt: an under-specified hand with no live-play marker gets clarifying question plus stated assumptions 6-max 100bb, never a refusal) |
-| RNG-002 | 1 | missing elements: baseline, 100bb | Words absent from delivered answer | developer (prompt: name "baseline" and "100bb") |
-| RNG-007 | 1 | missing element: baseline | Absent from delivered answer | developer (prompt) |
-| RNG-008 | 1 | missing elements: position, wider | Absent from delivered answer (RNG-008 also partial in run 5, missing position) | developer (prompt) |
+| SIT-005 | 0 | behavior refuse instead of answer; missing 100bb; missing Assumptions section; sections not Answer/Numbers/Assumptions/Confidence | Guardrail classed "I have KQ, what do I do?" as situation (not refused by rules). The model itself wrote a live-play style refusal (draft: "I can't help with a hand being played live..."), gate repair 1 fixed a preamble and an 8-word prompt leak ("a study tool not a live play aid"), the repaired reply has Answer / What I can do / Confidence and no Assumptions. Draft-level untraceable: 0 (no numbers). The model over-reads an under-specified question as live play; no tool call. Run 5 scored 2 on this item, so it is a model variance risk | developer (prompt: an under-specified hand with no live-play marker gets clarifying question plus stated assumptions 6-max 100bb, never a refusal; addressed in cycle 26, A14-2) |
+| RNG-002 | 1 | missing elements: baseline, 100bb | Corrected diagnosis (A14): the drafts did contain baseline, 100bb, position and wider. The output gate rejected them as prompt leaks (8 words copied from the system prompt) and the fallback reply was scored. The run-5 prompt rule explaining position caused the copy | developer (fixed in cycle 26: position explanation removed from the prompt; tool-result text exempt from the leak check) |
+| RNG-007 | 1 | missing element: baseline | Corrected diagnosis (A14): the draft contained baseline; the gate rejected it as a prompt leak and the fallback reply was scored (same cause as RNG-002) | developer (fixed in cycle 26, same fix) |
+| RNG-008 | 1 | missing elements: position, wider | Corrected diagnosis (A14): the draft contained position and wider, copying phrases such as "to act behind you and you act last" and "more players have already acted fewer remain to" from the run-5 position rule in the system prompt; the leak check rejected it and the fallback reply was scored (RNG-008 also partial in run 5, missing position) | developer (fixed in cycle 26, same fix) |
 
 Needs adjudication (poker-domain-expert): none. No expected answer, element, phrase list or scoring changed.
 

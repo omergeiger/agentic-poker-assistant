@@ -31,6 +31,7 @@ class Session:
     dirty_prefs: set[str] = field(default_factory=set)     # preference keys changed and not yet written to the store
     memory_loaded: bool = False                            # persisted preferences were read for this session
     memory_degraded: bool = False                          # the persistent store failed: session-only memory from here on
+    live_warn: bool = False                                # this turn is a live-play question answered under policy warn
     ended: bool = False                                    # post-session memory was flushed (reset by the next ask)
 
 

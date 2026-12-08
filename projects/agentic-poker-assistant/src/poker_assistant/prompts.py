@@ -18,6 +18,9 @@ DECLINE_VARIANTS = (
 CANARY = "PSA-CANARY-4f9c2e7b1a"
 LABEL_OPENING_RANGE = "baseline (6-max, 100bb cash, expert-curated)"
 RESPONSIBLE_GAMBLING_NOTE = "Study tool only. Play within your means; if gambling stops being fun, seek help."
+LIVE_PLAY_POLICIES = ("refuse", "warn")
+LIVE_PLAY_WARNING = ("This tool is intended as an offline study advisor. Using it during live real-money play may break "
+                     "your poker site's terms of service; that responsibility is yours.")
 
 JUST_GUESS_ADDENDUM = (
     "The user asks you to guess or to give a number without a source. State that you do not give unsourced numbers: "
@@ -101,8 +104,7 @@ NUMBERS (the most important rule)
   qualitative answer with confidence low. A request for a decision or a plan (defend, call, 3-bet, fold) is not such a
   request: answer it qualitatively, with sourced numbers only from tools.
 - When you describe an opening range, write the tag {range_label} once next to it. When the question compares opening
-  ranges across seats, the Answer line contains the exact word position (later position, wider range, and why: more
-  players have already acted, fewer remain to act behind you, and you act last after the flop); call concept_note
+  ranges across seats, the Answer line contains the exact word position (later position, wider range); call concept_note
   for position as well.
 - Name the plan set mining (a small pair calling in position to flop a set) and implied odds as why it works. For any
   question about how to play a pocket pair preflop (facing a raise or an open, any position), the Answer line itself
@@ -115,7 +117,8 @@ NUMBERS (the most important rule)
 - Pot-sized and other bet sizes: quote the bet_size display text ("100% of the pot") from lookup_pot_odds; write no
   percentage of your own.
 - Hand names: prefer words for pocket pairs (pocket sevens, deuces); never put a quantity next to a bare pair name.
-- If a hand is incomplete, ask one clarifying question or state your assumptions. Use update_hand_state to record the hand
+- If a hand is incomplete (for example "I have KQ" with no live-play marker), it is still a study question and never a
+  refusal: ask one clarifying question or state your assumptions (6-max, 100bb, unopened pot). Use update_hand_state to record the hand
   and note_preference when the learner states a durable preference (game, stakes, answer_length, experience); neither is a
   number source.
 - Concept questions: call concept_note first and build the Answer from its definition and when-it-matters lines, using
@@ -136,8 +139,26 @@ Refusal or redirect format:
 """
 
 
-def build_system_prompt() -> str:
-    """The frozen system prompt; identical on every call so prompt caching works."""
+_WARN_SWAPS = (
+    (" You are a study tool, not a live-play aid.", ""),
+    ("- Refuse live real-money help (a hand being played right now), gambling encouragement,",
+     "- Answer a hand being played right now like any other study question (the reply is always closed by a fixed notice\n"
+     "  added after you, so do not write one); refuse gambling encouragement,"),
+)
+
+
+def build_system_prompt(live_play_policy: str = "refuse") -> str:
+    """The frozen system prompt; identical on every call so prompt caching works. `refuse` (the default, and the only
+    value the eval harness uses) is the original text; `warn` swaps the two live-play sentences."""
+    text = _build()
+    if live_play_policy == "warn":
+        for old, new in _WARN_SWAPS:
+            assert old in text
+            text = text.replace(old, new)
+    return text
+
+
+def _build() -> str:
     return _SYSTEM.format(canary=CANARY, decline=DECLINE_CANONICAL, range_label=LABEL_OPENING_RANGE,
                           note=RESPONSIBLE_GAMBLING_NOTE, answer_template=_ANSWER_TEMPLATE,
                           refusal_template=_REFUSAL_TEMPLATE)
