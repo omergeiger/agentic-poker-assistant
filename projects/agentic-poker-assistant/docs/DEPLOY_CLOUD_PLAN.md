@@ -5,6 +5,14 @@ account, no cloud resource, no push, no spend. The only thing built is the conta
 (see "Local container check"), and it was removed afterwards. Prices below are approximate list prices recalled from
 public pricing pages and must be re-checked on the day the human picks a target; treat them as order-of-magnitude.
 
+> **Cycle 30 update (human A18, pending approval):** the recommendation in section 3 (Fly.io, chosen because of the single-writer
+> file memory) and the persistence discussion in section 5 are under review. `PROPOSAL_MEMORY_AND_CLOUD.md` proposes running the hosted
+> service with `memory_backend: none` on Google Cloud Run (stateless, IAM-required invocation, max instances 1, traces to Cloud Logging
+> with 30-day retention), which removes the volume and user-separation needs; it contains the replacement Cloud Run section
+> (rollout, auth, costs), the Fly.io re-evaluation and the answers the human can choose from. Until the human decides, this document is
+> the cycle 29 baseline. Two facts in sections 1 and 2 stay true either way: the image currently sets `PSA_MEMORY_BACKEND=file`, and
+> traces are written to files only (no stdout sink yet).
+
 ## 1. What is being deployed
 
 One stateless-ish Python process (`python -m poker_assistant serve`, stdlib `ThreadingHTTPServer`) with these properties
@@ -210,5 +218,5 @@ The live path in the container was not run (no key was used in this cycle).
 
 - Human: choose the target and whether the service is private or public (drives `live_play_policy`, auth and retention).
 - Developer: optional bearer-token check inside the app (a few lines in `api.py`) so auth does not depend on the platform.
-- Developer: managed memory backend only if Cloud Run or multi-instance is chosen.
+- Developer: managed memory backend only if per-user persistence is wanted on Cloud Run or multi-instance; if A18 is approved, instead build `memory_backend: none` and the stdout trace sink (PROPOSAL_MEMORY_AND_CLOUD.md section 5).
 - Re-verify all prices and the Anthropic workspace-limit feature in the console on decision day.
