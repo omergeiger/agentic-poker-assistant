@@ -16,7 +16,7 @@ Nothing in this plan has been run yet: no code exists (only `data/source`, exper
 | Eval | golden set through `Agent.ask`, rubric scoring | mocked (harness check, never a gate) in Build; live (gate) in Verify | temp memory store per item | `python -m poker_assistant eval` | mocked: increment 4 and Verify; live: Verify, once the key check passes |
 
 Conventions:
-- Test runner: `pytest`, markers `needs_node` (skipped when `node` or `mcp/node_modules` is missing) and `live` (never collected by default; only the eval command makes live calls). No test may carry `xfail` or `skip` other than `needs_node`; QA greps for them (section 11).
+- Test runner: `python -m pytest`, markers `needs_node` (skipped when `node` or `mcp/node_modules` is missing) and `live` (never collected by default; only the eval command makes live calls). No test may carry `xfail` or `skip` other than `needs_node`; QA greps for them (section 11).
 - Venv: `projects/agentic-poker-assistant/.venv` (created in increment 1). All commands in this plan are run from `projects/agentic-poker-assistant/` with the venv's interpreter, e.g. `.venv/bin/python -m pytest`.
 - Standard mocked-suite command (key removed from the process environment and `HOME` pointed at an empty temp dir so the secrets-file fallback cannot be read):
   `env -u ANTHROPIC_API_KEY HOME="$(mktemp -d)" PSA_LLM=mock .venv/bin/python -m pytest -q -p no:cacheprovider`
@@ -582,3 +582,29 @@ Note on (a): raising inside the scripted LLM does not reach the 500 path, becaus
 Known gap (not a failure): budget and window are in-process, single instance by design; multi-instance behaviour belongs to H5.
 
 Gate verdict H3: PASS (mocked, 1370 passed, 0 failed).
+
+
+## 19a-H4. Hosted build, increment H4 gate (cycle 38; mocked only, no key, no live call, no cloud)
+
+Source: DESIGN_HOSTED.md (H4, approved by the architect in cycle 38). Test file: `tests/test_hosted_h4.py` (7 tests). A doc-only edit (`docs/DESIGN_HOSTED.md`) followed the last developer run, so the full suite was re-run to confirm green. No code changed since.
+
+Evidence (foreground run, cycle 38, from `projects/agentic-poker-assistant/`): `.venv/bin/python -m pytest -q -p no:cacheprovider --durations=5` -> **1377 passed in 150.17s**, 0 failed, 0 skipped, 0 xfail. A first attempt hit the 2-minute tool timeout before finishing (no result recorded); the run above used a 10-minute timeout. The suite must run in the foreground (the SIGINT e2e tests fail when backgrounded).
+
+| Level | Location | Passed / total |
+|---|---|---|
+| e2e | `tests/e2e/` (CLI and HTTP API) | 17 / 17 |
+| Integration | `tests/integration/` | 17 / 17 |
+| Unit and module tests | remaining `tests/*.py` (includes `test_hosted_h4.py`: 7 / 7) | 1343 / 1343 |
+| Total | `tests/` | 1377 / 1377 |
+
+Level counts come from `pytest --collect-only -q` per directory; the 1377 total is from the full run (1343 = 1377 - 17 - 17).
+
+Skip/xfail grep over `tests/`: 2 hits, both allowed. `tests/test_d12_guard.py:5` is a docstring saying the former xfail markers were removed. `tests/integration/test_pipeline.py:199` is the `needs_node` skipif (node or `mcp/node_modules` missing). Nothing was skipped in this run.
+
+Slowest: `test_table_build.py::test_generated_csvs_are_byte_identical_to_committed` setup 27.66s; no timing concern.
+
+Housekeeping: line 19 of this plan now says `python -m pytest` instead of bare `pytest`.
+
+Not covered here (by design): live eval, key availability, cloud deploy. No server was left running.
+
+Gate verdict H4: PASS (mocked, 1377 passed, 0 failed).
