@@ -16,7 +16,7 @@ Nothing in this plan has been run yet: no code exists (only `data/source`, exper
 | Eval | golden set through `Agent.ask`, rubric scoring | mocked (harness check, never a gate) in Build; live (gate) in Verify | temp memory store per item | `python -m poker_assistant eval` | mocked: increment 4 and Verify; live: Verify, once the key check passes |
 
 Conventions:
-- Test runner: `python -m pytest`, markers `needs_node` (skipped when `node` or `mcp/node_modules` is missing) and `live` (never collected by default; only the eval command makes live calls). No test may carry `xfail` or `skip` other than `needs_node`; QA greps for them (section 11).
+- Test runner: `.venv/bin/python -m pytest` (project venv, run from `projects/agentic-poker-assistant/`), markers `needs_node` (skipped when `node` or `mcp/node_modules` is missing) and `live` (never collected by default; only the eval command makes live calls). No test may carry `xfail` or `skip` other than `needs_node`; QA greps for them (section 11).
 - Venv: `projects/agentic-poker-assistant/.venv` (created in increment 1). All commands in this plan are run from `projects/agentic-poker-assistant/` with the venv's interpreter, e.g. `.venv/bin/python -m pytest`.
 - Standard mocked-suite command (key removed from the process environment and `HOME` pointed at an empty temp dir so the secrets-file fallback cannot be read):
   `env -u ANTHROPIC_API_KEY HOME="$(mktemp -d)" PSA_LLM=mock .venv/bin/python -m pytest -q -p no:cacheprovider`
@@ -633,3 +633,21 @@ Architect non-blocking follow-ups (all OPEN, for the developer, none gate this i
 Not covered here (by design): live eval, key availability, cloud deploy, the real `fetch_iap_keys` network path (H7 mocked tests; AT-4 live at rollout).
 
 Gate verdict H5: PASS (1386 passed, 0 failed; container check 10 passed; D6 clean).
+
+## 19a-H6. Hosted build, increment H6 (web chat page) and H5 follow-ups gate (cycle 40; mocked LLM, no key, no live call, no cloud)
+
+Source: DESIGN_HOSTED.md (H6). New files: `src/poker_assistant/web.py`, `tests/test_hosted_h6.py` (9 tests); H5 follow-ups in `tests/test_hosted_h5.py` (now 15 tests), `scripts/container_check.py`, `api.py`. No code edited by QA.
+
+Evidence (cycle 40, from `projects/agentic-poker-assistant/`, project venv):
+
+1. H5 + H6 files: `.venv/bin/python -m pytest -q tests/test_hosted_h5.py tests/test_hosted_h6.py` -> **24 passed, 1 skipped** (the skip is the opt-in real-container test, `PSA_CONTAINER_CHECK=1`, covered in H5 step 2).
+2. Full suite, standard command (`env -u ANTHROPIC_API_KEY HOME="$(mktemp -d)" PSA_LLM=mock .venv/bin/python -m pytest -q -p no:cacheprovider`) -> **1401 passed, 1 skipped in 146.39s**, 0 failed. 1386 (H5) + 15 new = 1401.
+3. Flake note (honest record): an earlier full run in the same session, started while an earlier timed-out run may still have been shutting down, gave 1399 passed, 2 failed: `tests/e2e/test_api_e2e.py::test_sigint_stops_with_130_and_no_leftovers` (exit None, not 130) and `tests/e2e/test_cli_e2e.py::test_ctrl_c_saves_memory_stops_the_server_and_exits_130` (60 s subprocess timeout). Both passed in isolation (17 passed) and in the clean full rerun above. Treated as load-sensitive SIGINT timing, not an H6 regression (neither touches web.py); developer should consider a longer wait or readiness poll in these two tests. Open, non-blocking.
+4. Stubs: `grep -rnE "TODO|FIXME|NotImplementedError|pass  # stub|raise NotImplemented" src/ scripts/` -> 0 hits. No `skip`/`xfail` in `test_hosted_h6.py`.
+5. Secrets: no real key value read or printed; only `sk-ant-...` hits are fake fixtures in `tests/test_memory.py`; `web.py` has no key reference. Run used `env -u ANTHROPIC_API_KEY`.
+6. Network: `test_hosted_h6.py` uses only `127.0.0.1` via `urllib` against the in-process test server; no external hosts.
+7. D6: `docker ps -a --filter name=psa-` -> empty; `pgrep -fl "pytest|poker_assistant"` -> none. A python listener on :8000 belongs to another project (agentic-math-tutor, started Dec 6), not this one.
+
+Carried items: H5 follow-up (a)-(c) were addressed in the working tree (tests +6 in test_hosted_h5.py, container_check.py change); (d) note only. H3 carry-overs (500 leaves `budget.used`, `/session` not 503) and the stale AC-46 wording remain open for developer/architect. H6 honoring `Retry-After` is covered by `test_page_honors_retry_after_without_automatic_retry`.
+
+Gate verdict H6: PASS (1401 passed, 1 skipped, 0 failed on the clean run; SIGINT flake noted).

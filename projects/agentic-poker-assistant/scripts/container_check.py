@@ -167,14 +167,16 @@ def main(argv=None) -> int:
             time.sleep(0.5)
         run_flow(port, token, other_token)
         env = docker("inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", name).stdout
-        expect("ANTHROPIC_API_KEY" not in env, "container has no ANTHROPIC_API_KEY")
+        expect(not any(ln.startswith("ANTHROPIC") for ln in env.splitlines()), "container has no ANTHROPIC* variable")
+        user = docker("inspect", "-f", "{{.Config.User}}", name).stdout.strip()
+        expect(user == "psa", "container runs as the non-root user psa", user)
         logs = docker("logs", name)
         check_logs(logs.stdout + logs.stderr, token)
         print("PASS: container check")
-        return 0
+        rc = 0
     except CheckFailed as e:
         print(f"FAIL: {e}")
-        return 1
+        rc = 1
     finally:
         if started:
             docker("rm", "-f", name, check=False)
@@ -183,6 +185,7 @@ def main(argv=None) -> int:
         shutil.rmtree(tmp, ignore_errors=True)
         left = docker("ps", "-a", "-q", "--filter", f"name={name}", check=False).stdout.strip()
         print("cleanup: container removed" if not left else f"cleanup: container {left} STILL PRESENT")
+    return 3 if left else rc
 
 
 if __name__ == "__main__":

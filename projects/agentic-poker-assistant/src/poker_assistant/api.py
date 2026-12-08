@@ -1,6 +1,6 @@
 """HTTP API (DESIGN 4.10, ADR-5, ADR-18, FR-34): stdlib `ThreadingHTTPServer`, one `Service` per process.
 
-Routes: `GET /health`, `POST /chat`, `GET /memory`, `DELETE /memory`, `POST /session/end`, and (hosted only) `POST /session`. The `Service` owns the one agent,
+Routes: `GET /health`, `POST /chat`, `GET /memory`, `DELETE /memory`, `POST /session/end`, and (hosted only) `GET /` (web page, H6) and `POST /session`. The `Service` owns the one agent,
 the one memory store (`open_memory` called exactly once, `close()` on shutdown), the session table and the lock that
 serializes every agent and store call (single local user, one MCP connection). The guardrail and the output gate run inside
 `Agent.ask`, so a reply over HTTP is the same text the CLI prints. No stack trace and no key material ever leaves the process.
@@ -32,6 +32,7 @@ from .llm import MockPolicyLLM
 from .memory import MemoryStore, MemoryStoreError, open_memory, tracer_sink
 from .secrets import DEFAULT_SECRETS_FILE, NO_KEY_MESSAGE, NoApiKeyError, load_api_key
 from .session import Session
+from . import web
 from .table_spec import TABLE_ORDER
 from .trace import Tracer
 
@@ -335,6 +336,22 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _send_page(self) -> None:
+        """Hosted `GET /`: the chat page (DESIGN_HOSTED 12.1). Identity is checked like every other route, so a request without
+        a valid IAP assertion gets the one 401 body, not the page."""
+        if self.service.authenticate(self.headers) is None:
+            return self._send(*UNAUTHENTICATED)
+        nonce = web.new_nonce()
+        data = web.render_page(HOSTED_NOTICE, nonce)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Security-Policy", web.csp(nonce))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
     def _csrf_ok(self) -> bool:
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         return ctype == "application/json" and self.headers.get("X-PSA-Client") == "web"
@@ -377,6 +394,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle(self, method: str) -> None:
         try:
+            if method == "GET" and self.service.cfg.hosted and self.path.split("?", 1)[0] == "/":
+                return self._send_page()
             status, body = self._route(method)
         except Exception:  # noqa: BLE001 - last resort: generic message, no stack trace
             status, body = 500, error_body("internal_error", "unexpected error", trace_id="e-" + uuid.uuid4().hex[:12])

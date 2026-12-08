@@ -129,3 +129,59 @@ def test_real_container_flow_and_cleanup():
     left = subprocess.run(["docker", "ps", "-a", "-q", "--filter", "name=psa-h5-"], capture_output=True, text=True)
     assert left.stdout.strip() == ""
     assert time.time() - started < 600
+
+
+# -- H5 follow-ups (architect review, cycle 39) ----------------------------------------------------------------------------
+
+def test_dockerfile_never_ships_the_test_override():
+    assert "sitecustomize" not in DOCKERFILE and "psa_test" not in DOCKERFILE
+
+
+def _fake_flow_docker(calls, user="psa", env="PSA_LLM=mock\n", left=""):
+    def fake_docker(*args, timeout=120, check=True):
+        calls.append(args)
+        out = ""
+        if args[0] == "port":
+            out = "0.0.0.0:49153\n"
+        elif args[0] == "inspect":
+            out = user + "\n" if "Config.User" in args[2] else env
+        elif args[0] == "ps":
+            out = left
+        elif args[0] == "logs":
+            return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"user": cc.EMAIL.lower()}) + "\n", stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout=out, stderr="")
+    return fake_docker
+
+
+def _patch_ok(monkeypatch, fake):
+    monkeypatch.setattr(cc, "docker_available", lambda: True)
+    monkeypatch.setattr(cc, "docker", fake)
+    monkeypatch.setattr(cc, "call", lambda *a, **k: (200, {}))
+    monkeypatch.setattr(cc, "run_flow", lambda *a, **k: None)
+
+
+def test_main_passes_with_psa_user_clean_env_and_no_leftover(monkeypatch, capsys):
+    calls = []
+    _patch_ok(monkeypatch, _fake_flow_docker(calls))
+    assert cc.main([]) == 0
+    assert any(c[0] == "inspect" and "Config.User" in c[2] for c in calls)
+    assert "PASS: container check" in capsys.readouterr().out
+
+
+def test_main_fails_when_the_container_user_is_not_psa(monkeypatch, capsys):
+    _patch_ok(monkeypatch, _fake_flow_docker([], user="root"))
+    assert cc.main([]) == 1
+    assert "non-root user psa" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("var", ["ANTHROPIC_FOO=1", "ANTHROPIC=1"])
+def test_main_fails_on_any_anthropic_prefixed_variable(monkeypatch, capsys, var):
+    _patch_ok(monkeypatch, _fake_flow_docker([], env=f"PSA_LLM=mock\n{var}\n"))
+    assert cc.main([]) == 1
+    assert "ANTHROPIC" in capsys.readouterr().out
+
+
+def test_main_exits_non_zero_when_a_container_is_left_over(monkeypatch, capsys):
+    _patch_ok(monkeypatch, _fake_flow_docker([], left="abc123\n"))
+    assert cc.main([]) == 3                       # the flow passed, but cleanup found a container
+    assert "STILL PRESENT" in capsys.readouterr().out

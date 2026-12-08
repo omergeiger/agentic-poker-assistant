@@ -56,6 +56,13 @@ fails without it). Behind Google IAP the service reads the verified `x-goog-iap-
   of 2.00 USD per UTC day (503 `service_budget_exceeded`, `Retry-After` is the seconds to the next UTC midnight; no model call is
   made). Clients must honor `Retry-After` and not retry a budget 503 in a loop. A full session table (50 sessions, 1 hour idle
   expiry) returns 503 `busy`.
+- Web page: `GET /` (hosted only; local mode answers 404) returns one HTML page with inline CSS and JavaScript (no framework, no
+  external resource, no login code: IAP has already signed the user in). The notice sits in a fixed bar at the top for the whole
+  session, a new session starts on load and with the New session button, answers are shown as text (never as HTML), and on 429
+  or 503 the page shows the `Retry-After` time and pauses sending until it has passed (no automatic retry). The page keeps no
+  transcript in browser storage. Without a valid IAP identity `GET /` is 401.
+- Container check: `python scripts/container_check.py` builds the image and runs it locally with `PSA_LLM=mock`, then removes
+  the container and image (exit 0 pass, 1 fail, 2 Docker absent, 3 a container was left over).
 - `GET /health` is lock-free and answers status only. Hosted `DELETE /memory` clears only the caller's sessions.
 
 ### Ops notes
