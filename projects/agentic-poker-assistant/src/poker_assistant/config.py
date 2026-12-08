@@ -79,6 +79,8 @@ class Config:
     live_play_policy: str = DEFAULT_LIVE_PLAY_POLICY   # refuse | warn (A15); the eval harness always uses refuse
     hosted: bool = False                                # DESIGN_HOSTED: identity from the verified IAP JWT, CSRF header rule
     iap_audience: str = ""                              # `/projects/NUM/locations/REGION/services/NAME`; required when hosted
+    rate_per_min: int = 30                              # hosted: requests per minute, whole service (DESIGN_HOSTED 6)
+    global_daily_cost_usd: float = 2.00                 # hosted: soft cost budget per UTC day, whole service (DESIGN_HOSTED 6)
 
 
 IAP_AUDIENCE_RE = re.compile(r"/projects/\d+/locations/[A-Za-z0-9._-]+/services/[A-Za-z0-9._-]+")
@@ -113,12 +115,13 @@ _ENV = {
     "mcp_args": ("PSA_MCP_ARGS", None), "mcp_call_timeout_s": ("PSA_MCP_TIMEOUT_S", float),
     "trace_sink": ("PSA_TRACE_SINK", str), "host": ("PSA_HOST", str), "port": ("PSA_PORT", int), "session_ttl_s": ("PSA_SESSION_TTL_S", float),
     "hosted": ("PSA_HOSTED", _bool), "iap_audience": ("PSA_IAP_AUDIENCE", str),
+    "rate_per_min": ("PSA_RATE_PER_MIN", int), "global_daily_cost_usd": ("PSA_GLOBAL_DAILY_COST_USD", float),
 }
 _PRICE_ENV = {"input_per_mtok": "PSA_PRICE_INPUT_PER_MTOK", "output_per_mtok": "PSA_PRICE_OUTPUT_PER_MTOK",
               "cache_read_mult": "PSA_PRICE_CACHE_READ_MULT", "cache_write_mult": "PSA_PRICE_CACHE_WRITE_MULT"}
 _POSITIVE = ["max_steps", "question_timeout_s", "call_timeout_s", "max_output_tokens", "max_input_tokens_total",
              "max_output_tokens_total", "cost_cap_usd", "eval_cost_cap_usd", "eval_total_cap_usd", "session_max_turns",
-             "session_max_chars", "mcp_call_timeout_s", "session_ttl_s"]
+             "session_max_chars", "mcp_call_timeout_s", "session_ttl_s", "rate_per_min", "global_daily_cost_usd"]
 
 
 def _args(raw) -> tuple[str, ...]:

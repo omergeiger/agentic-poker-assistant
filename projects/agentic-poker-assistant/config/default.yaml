@@ -57,3 +57,6 @@ trace_sink: file
 # Env: PSA_HOSTED, PSA_IAP_AUDIENCE.
 hosted: false
 iap_audience: ""
+# Hosted service-wide soft limits (DESIGN_HOSTED 6); counters live in RAM and reset on instance restart.
+rate_per_min: 30
+global_daily_cost_usd: 2.00

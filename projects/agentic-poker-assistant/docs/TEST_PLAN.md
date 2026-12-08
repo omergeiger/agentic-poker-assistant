@@ -557,3 +557,28 @@ Known gaps (not failures): the daily limit (AC-42) is not covered by H2 tests an
 Gate verdict H1+H7 and H2: PASS (mocked, 1356 passed, 0 failed).
 
 Known gap: the 30 per minute window and the busy rule are tested with a fake clock and one process; multi-instance behaviour is out of scope (single instance by design) and belongs to H5.
+
+## 19a-H3. Hosted build, increment H3 (daily budget, lock-free health) gate (mocked only, no key, no live call, no cloud)
+
+Source: DESIGN_HOSTED.md sections 6 and 13.1; AC-42. Test file: `tests/test_hosted_h3.py` (developer, plus two QA tests for architect follow-ups). Fake wall clock, scripted LLM (`PSA_LLM=mock`), loopback server on port 0 stopped in a fixture.
+
+Evidence (foreground run, cycle H3): `PSA_LLM=mock .venv/bin/python -m pytest tests -q -p no:cacheprovider` -> **1370 passed in 151.63s**, 0 failed. `tests/test_hosted_h3.py` alone: 14 passed. Stub grep over `src/ scripts/`: 0 hits. The full suite must run in the foreground; the 2 SIGINT e2e tests fail when backgrounded.
+
+| AC-42 part | Requirement | Tests | Result |
+|---|---|---|---|
+| Default and config | Budget 2.00 USD per UTC day, per-minute window from config, env override, invalid values rejected | `test_default_budget_is_two_dollars_and_per_minute_comes_from_config`, `test_config_env_override_and_validation` | PASS |
+| Admit rule | Admit while used < limit, overshoot by at most one answer; zero, negative and non-finite costs ignored | `test_budget_admits_below_limit_and_overshoots_by_at_most_one_answer`, `test_budget_ignores_zero_negative_and_non_finite_costs` | PASS |
+| 503 on limit | 503 `service_budget_exceeded`, `Retry-After` and `retry_after` = seconds to UTC midnight, zero model calls, no traceback, limit traced with user, service-wide (other user also 503), `/health` and `/session` still work | `test_ac42_daily_limit_hit_returns_503_with_retry_after_and_no_model_call` | PASS |
+| Rollover | Service recovers at UTC midnight, counter restarts | `test_budget_resets_at_utc_midnight`, `test_ac42_utc_day_rollover_restores_service` | PASS |
+| Restart reset | New Service starts at 0 used | `test_ac42_counters_reset_on_restart` | PASS |
+| No cost for refusals | Redirects and canned replies cost nothing | `test_refusals_and_canned_replies_cost_nothing` | PASS |
+| Lock-free /health, non-blocking /session and /session/end | While a question holds the lock: `/health` 200, `/session` and `/session/end` give immediate 429 `busy` with `Retry-After: 5`, session not dropped, lock released after | `test_health_session_and_end_do_not_wait_behind_a_running_question` | PASS |
+| Local mode unchanged | No budget or window locally; local `/health` keeps its fields | `test_local_mode_has_no_budget_or_window`, `test_local_health_keeps_its_fields` | PASS |
+| Follow-up (a) | A 500 from an agent exception (agent.ask patched to raise) leaves `budget.used` unchanged, body has no traceback or exception text, lock released and the next question is served | `test_agent_exception_500_leaves_budget_unchanged` (QA, new) | PASS |
+| Follow-up (b) | With the budget exhausted, `POST /session`, `POST /session/end` (new and old session) and `GET /health` still work and make no model call | `test_session_and_session_end_still_work_when_budget_exhausted` (QA, new) | PASS |
+
+Note on (a): raising inside the scripted LLM does not reach the 500 path, because the agent catches it and degrades (`degrade_reason: internal error`, HTTP 200, cost 0). The test therefore patches `agent.ask`.
+
+Known gap (not a failure): budget and window are in-process, single instance by design; multi-instance behaviour belongs to H5.
+
+Gate verdict H3: PASS (mocked, 1370 passed, 0 failed).

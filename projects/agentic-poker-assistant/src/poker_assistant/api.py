@@ -27,7 +27,7 @@ from .agent import Agent, build_agent
 from .config import Config
 from .identity import verified_email
 from .jwt_verify import JwtVerifier
-from .limits import SlidingWindow
+from .limits import DailyBudget, SlidingWindow
 from .llm import MockPolicyLLM
 from .memory import MemoryStore, MemoryStoreError, open_memory, tracer_sink
 from .secrets import DEFAULT_SECRETS_FILE, NO_KEY_MESSAGE, NoApiKeyError, load_api_key
@@ -62,11 +62,13 @@ class Service:
 
     def __init__(self, cfg: Config, llm=None, env: Mapping[str, str] | None = None,
                  secrets_file: Path = DEFAULT_SECRETS_FILE, err: TextIO | None = None,
-                 clock: Callable[[], float] = time.monotonic, verifier: JwtVerifier | None = None):
+                 clock: Callable[[], float] = time.monotonic, verifier: JwtVerifier | None = None,
+                 wall_clock: Callable[[], float] = time.time):
         self.cfg, self._err, self._clock = cfg, err or sys.stderr, clock
         self.verifier = (verifier or JwtVerifier(cfg.iap_audience)) if cfg.hosted else None   # hosted: identity is mandatory
         self.lock = threading.RLock()
-        self.window = SlidingWindow(clock=clock) if cfg.hosted else None      # DESIGN_HOSTED 6: 30 per minute, whole service
+        self.window = SlidingWindow(cfg.rate_per_min, clock=clock) if cfg.hosted else None      # DESIGN_HOSTED 6: per minute, whole service
+        self.budget = DailyBudget(cfg.global_daily_cost_usd, clock=wall_clock) if cfg.hosted else None   # UTC day, soft (RAM only)
         self.sessions: dict[str, Session] = {}
         self._touched: dict[str, float] = {}
         self._said: set[str] = set()
@@ -161,6 +163,15 @@ class Service:
         self.tracer.record("-", "lim-" + uuid.uuid4().hex[:12], "limit", user=user, limit="busy")
         return 429, error_body("busy", "another question is running, try again in a few seconds", retry_after=BUSY_RETRY_S)
 
+    def _over_budget(self, user: str | None) -> Response | None:
+        """Hosted daily cost budget (503 `service_budget_exceeded`, `Retry-After` to the next UTC midnight), else None."""
+        retry = self.budget.admit() if self.budget is not None else None
+        if retry is None:
+            return None
+        self.tracer.record("-", "lim-" + uuid.uuid4().hex[:12], "limit", user=user, limit="service_budget_exceeded")
+        return 503, error_body("service_budget_exceeded", "the daily service budget is used up, try again after midnight UTC",
+                               retry_after=retry)
+
     def create_session(self, user: str | None) -> Response:
         """Hosted `POST /session`: a server-issued 128-bit id bound to the caller; never evicts anyone (a full table is a 503)."""
         if not self.cfg.hosted or user is None:
@@ -168,21 +179,25 @@ class Service:
         limited = self._limited(user)
         if limited:
             return limited
-        with self.lock:
+        if not self.lock.acquire(blocking=False):                     # never hang behind a running question
+            return self._busy(user)
+        try:
             self._expire()
             if len(self.sessions) >= MAX_SESSIONS:
                 return 503, error_body("busy", "the service has no free session, try again later", retry_after=FULL_RETRY_S)
             sid = secrets.token_urlsafe(16)
             self.sessions[sid] = Session(session_id=sid, owner=user)
             self._touched[sid] = self._clock()
+        finally:
+            self.lock.release()
         return 201, {"session_id": sid, "notice": HOSTED_NOTICE}
 
     def health(self) -> Response:
+        if self.cfg.hosted:                                           # lock-free: a probe never waits behind a running question
+            return 200, {"status": "ok" if self._tables_status() == "ok" else "degraded"}      # status only, nothing about the deployment
         with self.lock:
             tables = self._tables_status()
             mcp = self.memory.mcp_status() if self.memory is not None else "off"
-        if self.cfg.hosted:                                           # behind IAP: status only, nothing about the deployment
-            return 200, {"status": "ok" if tables == "ok" else "degraded"}
         return 200, {"status": "ok" if tables == "ok" else "degraded", "model": self.cfg.model, "mcp": mcp,
                      "tables": tables, "version": __version__, "llm": self.llm_status}
 
@@ -204,6 +219,9 @@ class Service:
             limited = self._limited(user)
             if limited:
                 return limited
+            over = self._over_budget(user)
+            if over:
+                return over
             if not self.lock.acquire(blocking=False):                 # one question at a time: never wait
                 return self._busy(user)
         else:
@@ -222,6 +240,8 @@ class Service:
                     trace_id = "e-" + uuid.uuid4().hex[:12]
                     self.agent.tracer.record(sid, trace_id, "error", error=type(e).__name__)
                     return 500, error_body("internal_error", "unexpected error, see the trace", trace_id=trace_id)
+                if self.budget is not None:
+                    self.budget.add(reply.cost_usd)                   # actual cost of the answer, counted against the UTC day
                 self._notice()
         finally:
             self.lock.release()
@@ -264,13 +284,19 @@ class Service:
         sid = body.get("session_id") if isinstance(body, dict) else None
         if not isinstance(sid, str) or not sid.strip():
             return 400, error_body("bad_request", "session_id must be a non-empty string")
+        if self.cfg.hosted:
+            if not self.lock.acquire(blocking=False):                 # never hang behind a running question
+                return self._busy(user)
+            try:
+                with self._as(user):
+                    if self._owned(sid, user) is None:
+                        return SESSION_NOT_FOUND                       # same answer as for an id that never existed
+                    self._drop(sid)
+                    self._notice()
+                    return 200, {"ended": True, "session_id": sid}
+            finally:
+                self.lock.release()
         with self.lock, self._as(user):
-            if self.cfg.hosted:
-                if self._owned(sid, user) is None:
-                    return SESSION_NOT_FOUND                           # same answer as for an id that never existed
-                self._drop(sid)
-                self._notice()
-                return 200, {"ended": True, "session_id": sid}
             known = sid in self.sessions
             self._drop(sid)
             self._notice()
