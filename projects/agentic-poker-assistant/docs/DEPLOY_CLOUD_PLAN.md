@@ -20,8 +20,8 @@ public pricing pages and must be re-checked on the day the human picks a target;
 > service with `memory_backend: none` on Google Cloud Run (stateless, IAM-required invocation, max instances 1, traces to Cloud Logging
 > with 30-day retention), which removes the volume and user-separation needs; it contains the replacement Cloud Run section
 > (rollout, auth, costs), the Fly.io re-evaluation and the answers the human can choose from. Until the human decides, this document is
-> the cycle 29 baseline. Two facts in sections 1 and 2 stay true either way: the image currently sets `PSA_MEMORY_BACKEND=file`, and
-> traces are written to files only (no stdout sink yet).
+> the cycle 29 baseline. Superseded since H0 (cycle 34 onward): the image now sets `PSA_MEMORY_BACKEND=none` and `PSA_TRACE_SINK=stdout`
+> (see the `Dockerfile`), so the cycle 29 statements below that the image sets `file` and writes traces to files only are out of date.
 
 ## 1. What is being deployed
 
@@ -227,3 +227,192 @@ The live path in the container was not run (no key was used in this cycle).
 - Developer: no app-level token check (A20 chose IAP; `DESIGN_HOSTED.md` section 3).
 - Developer: managed memory backend only if per-user persistence is wanted on Cloud Run or multi-instance; if A18 is approved, instead build `memory_backend: none` and the stdout trace sink (PROPOSAL_MEMORY_AND_CLOUD.md section 5).
 - Re-verify all prices and the Anthropic workspace-limit feature in the console on decision day.
+
+## 14. Hosted rollout runbook (Google Cloud Run + IAP; human-run, paper only)
+
+Status: written in cycle 42 from `DESIGN_HOSTED.md` revision 3 (approved, A21), which is authoritative; where this section and sections 3 to 13 above differ,
+this section and `DESIGN_HOSTED.md` win. Nothing here has been executed (D5: no account, no project, no resource, no spend). Every command is a plan for the
+human; flag spellings are marked "verify" where `DESIGN_HOSTED.md` says they were not checked against `--help`, and the human runs `gcloud ... --help` first.
+Placeholders in capitals (`PROJECT_ID`, `PROJECT_NUMBER`, `REGION`, `SERVICE`, `REPO`, `IMAGE_DIGEST`, `USER_EMAIL`) are filled in by the human. The Anthropic key is never
+typed into a shell, a chat, a file or a command line in this runbook (D4, D9).
+
+### 14.1 Prerequisites
+
+1. The build is green on the Mac: `H0` to `H7` merged, full mocked suite passing (1402 passed, 1 skipped in `TEST_PLAN.md` 19a-FINAL), secret scan clean.
+2. Optional but recommended: run the local container check once (`PSA_CONTAINER_CHECK=1 .venv/bin/python -m pytest -q tests/test_hosted_h5.py`, needs Docker). It runs with `PSA_LLM=mock`, uses no key and removes the container and image.
+3. A Google Account that will own a new Google Cloud project, with billing enabled on it (a billing account is required to deploy; this is the human's decision and the first spend-capable step).
+4. `gcloud` installed and logged in as that account (`gcloud auth login`; short-lived user credentials, no service-account key files, no key in the repo).
+5. Admin roles on the project (`DESIGN_HOSTED.md` 3.2, source S1): Cloud Run Admin, IAP Policy Admin, Service Account User on the service identity, IAP Settings Admin, OAuth Config Editor. The project owner role covers them.
+6. A second real Google Account (a Gmail address) for AT-3, and a note of the existing Anthropic workspace spend limit (14.7).
+7. The Anthropic key already exists (shared workspace, `DESIGN_HOSTED.md` 8.2). It is copied once, in the browser, into Secret Manager (14.3); it never passes through the CLI history or this repository.
+8. The decision that the cost rule holds: zero fixed monthly infrastructure cost (14.9). Any step that would add a fixed-charge component stops and goes to the human.
+
+### 14.2 One-time project setup (console first, then gcloud)
+
+Use the Google Cloud console for the first IAP enablement (S1 recommends it, and an OAuth client cannot be created programmatically in a project without an organization).
+
+1. Create a project (no organization: a personal project). Record `PROJECT_ID` and `PROJECT_NUMBER`. Pick one `REGION` and use it everywhere.
+2. Link billing, then immediately set the budget and alert (14.7) before creating anything else.
+3. Enable APIs (console "APIs and services", or `gcloud services enable run.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com logging.googleapis.com iap.googleapis.com`). Verify the list against the console on the day.
+4. Create an Artifact Registry Docker repository `REPO` in `REGION` (human action; the image push is the human's, never an agent's).
+5. Build and push the image from the Mac (same Dockerfile as the local check; `docker build --platform linux/amd64 -t REGION-docker.pkg.dev/PROJECT_ID/REPO/poker-assistant:v1 .`, then `docker push`; the Cloud Run platform architecture must be checked on the day). Record the digest `IMAGE_DIGEST` and deploy by digest. The image contains no key and no `.env`.
+6. IAP with a custom OAuth client, no organization (`DESIGN_HOSTED.md` 3.2, ADR-24; a Google-managed client works only for internal users inside an organization, S5):
+   1. Do this after the first deploy in 14.4 (the service must exist). Console: Cloud Run, the service, Security, "Require authentication", select "Identity-Aware Proxy (IAP)".
+   2. Choose "Configure consent screen". Audience type External (accepted, D-11). Fill app name and a support email; no sensitive scopes are needed. An Internal brand does not work for outside users (S1).
+   3. Choose "Auto generate credentials" so that IAP sets up the custom OAuth client at the project level (S1). Manual alternative: a Web application OAuth client with redirect URI `https://iap.googleapis.com/v1/oauth/clientIds/CLIENT_ID:handleRedirect`, applied with `gcloud iap settings set`.
+   4. If the console reports "Setting IAM permissions failed" on first enablement, enable IAP again or set the IAM policy by hand (S1).
+   5. The OAuth client secret stays with the admin and IAP settings. It is not an app secret and never enters the image or the repo.
+   6. Consent screen publishing status: if it is "Testing" and blocks outside Gmail users, add them as test users or publish the app; record what happened (AT-3). Expect possible unverified-app warnings; unverified, `DESIGN_HOSTED.md` risk 3.
+   7. Check that no purchase or upgrade step appears in the console. If one does, stop (risk 4, "customizing IAP" is a paid Chrome Enterprise Premium feature per S3).
+
+### 14.3 Secret Manager for the Anthropic key
+
+1. Console, Security, Secret Manager, "Create secret": name `anthropic-api-key`, paste the key into the console value box (browser only), default replication, no rotation schedule (rotation notifications beyond 3 are charged, S13), no expiry needed.
+2. Keep 6 or fewer active versions (destroy old ones) so the secret stays free (S13).
+3. Create a dedicated runtime service account `psa-runtime` (no roles other than the next line) and grant it `roles/secretmanager.secretAccessor` on this one secret only (not project-wide).
+4. The key is delivered as an environment variable at instance start, pinned to a version number (S12), never `latest`. Rotation: add a version, deploy a new revision pinned to it, run `/health` and one question, then revoke the old key in the Anthropic console. Revoking stops the live eval as well (shared workspace, `DESIGN_HOSTED.md` 8.2).
+5. Never run `gcloud secrets versions access`, `echo`, `env` or any logging command against the secret value during the rollout.
+
+### 14.4 The deploy command
+
+Run once the repository, the image digest, the secret and the service account exist. `PSA_IAP_AUDIENCE` is the exact string `/projects/PROJECT_NUMBER/locations/REGION/services/SERVICE` (`PROJECT_NUMBER` is the numeric id, not `PROJECT_ID`); startup fails by design if `PSA_HOSTED=1` and the audience is unset or malformed.
+
+```
+gcloud run deploy SERVICE \
+  --project=PROJECT_ID --region=REGION \
+  --image=REGION-docker.pkg.dev/PROJECT_ID/REPO/poker-assistant@IMAGE_DIGEST \
+  --service-account=psa-runtime@PROJECT_ID.iam.gserviceaccount.com \
+  --no-allow-unauthenticated --iap \
+  --max-instances=1 --min-instances=0 \
+  --concurrency=4 --cpu=1 --memory=512Mi --timeout=120 \
+  --port=8787 \
+  --set-env-vars=PSA_HOSTED=1,PSA_IAP_AUDIENCE=/projects/PROJECT_NUMBER/locations/REGION/services/SERVICE,PSA_LLM=live,PSA_MEMORY_BACKEND=none,PSA_TRACE_SINK=stdout,PSA_HOST=0.0.0.0,PSA_PORT=8787 \
+  --set-secrets=ANTHROPIC_API_KEY=anthropic-api-key:VERSION_NUMBER
+```
+
+Notes on each choice (all flags: verify against `gcloud run deploy --help` on the day, `DESIGN_HOSTED.md` 17 step 5):
+
+- `--no-allow-unauthenticated --iap`: never `--allow-unauthenticated`, never `allUsers` or `allAuthenticatedUsers` on the service (AT-1 checks it). The default `run.app` URL stays enabled and is covered by IAP (S1); keep ingress at `all` (internal-only ingress would block browsers).
+- `--max-instances=1`: required for correctness (in-RAM sessions, limiter and budget counters) and for cost. `--min-instances=0`: never 1 or more (fixed idle charge, 14.9).
+- `--concurrency=4`: must be above 1 so that a second question reaches the app and gets the immediate 429 `busy` instead of queueing at the platform. The app holds the one-at-a-time lock itself.
+- `--timeout=120`: above the 60 s `question_timeout_s`. `PSA_PORT` and `--port` both 8787 (the image default), so no `PORT` mapping is needed.
+- `PSA_HOSTED=1` is deliberately not baked into the image (a stray run of the image stays in local mode); the deploy command must carry it, with `PSA_IAP_AUDIENCE` and `PSA_LLM=live`. `PSA_LIVE_PLAY_POLICY` is left unset, so the default `warn` applies; the switch is 14.6.
+- `PSA_MEMORY_BACKEND=none` and `PSA_TRACE_SINK=stdout` repeat the image defaults on purpose so the revision shows them in the console. No volume, no `/data`.
+- The first successful deploy has no IAP policy yet. Right after it, complete 14.2 step 6, then grant exactly one invoker: `gcloud run services add-iam-policy-binding SERVICE --region=REGION --member=serviceAccount:service-PROJECT_NUMBER@gcp-sa-iap.iam.gserviceaccount.com --role=roles/run.invoker` (the console grants it automatically; with gcloud it is explicit; S1).
+- Record: the revision name, the image digest, the secret version number and a snapshot of `gcloud run services get-iam-policy SERVICE --region=REGION` for the AT-1 comparison.
+- Do not pass the key with `--set-env-vars`. Do not add `--allow-unauthenticated` to "test quickly".
+
+### 14.5 IAP access list: add and remove users (no redeploy)
+
+The access list is the enable-list (ADR-25). The app holds no user list.
+
+- Add, console: Cloud Run, the service, Security, IAP, "Edit policy", add the principal with role "IAP-secured Web App User" (`roles/iap.httpsResourceAccessor`).
+- Add, gcloud (S1): `gcloud iap web add-iam-policy-binding --member=user:USER_EMAIL --role=roles/iap.httpsResourceAccessor --region=REGION --resource-type=cloud-run --service=SERVICE`
+- Remove: the matching `gcloud iap web remove-iam-policy-binding` with the same arguments (spelling: verify with `--help`), or remove the principal in the console.
+- Principals can be Google Accounts, Google Groups, service accounts or Workspace domains (S6). A Google Group managed by the admin is a convenient single entry for the small group; do not add a whole domain or `allAuthenticatedUsers`.
+- List who has access: `gcloud iap web get-iam-policy --region=REGION --resource-type=cloud-run --service=SERVICE` (verify). Review the list monthly.
+- Removal delay is not documented; AT-3 measures it. Until it is measured, treat removal as effective within minutes at best, and use the emergency stop in 14.8 if urgent.
+- A removed user's open sessions become unreachable and expire after the 3600 s idle TTL. Each user needs a Google Account; scripts and curl are not supported (`DESIGN_HOSTED.md` 3.3).
+
+### 14.6 Switching live_play_policy to refuse (environment variable, new revision)
+
+The default is `warn` (D1 as amended, ADR-21). To switch to the canned refusal with no model call, which is also cheaper, set the non-secret variable and create a new revision from the same image (no rebuild):
+
+```
+gcloud run services update SERVICE --region=REGION --update-env-vars=PSA_LIVE_PLAY_POLICY=refuse
+```
+
+(flag spelling: verify.) Consequences, to tell the group beforehand: the instance restarts, in-RAM sessions end (the page shows the 404 and offers a new session) and the limiter and daily-budget counters reset (`DESIGN_HOSTED.md` 6 and 9). The value is read once when the agent is built, so a variable change without a new revision has no effect. Check: after the revision is serving, ask a live-play style question and confirm the refusal reply and that `/chat` shows no model cost for it. Switch back with `--update-env-vars=PSA_LIVE_PLAY_POLICY=warn` (a new revision again) or `--remove-env-vars=PSA_LIVE_PLAY_POLICY`. The eval harness always forces `refuse`, so the deployed value never alters eval results.
+
+### 14.7 Spend limits and budget alert (set before the first real question)
+
+Two different mechanisms; only the first is a hard ceiling.
+
+1. **Anthropic Console workspace spend limit (hard).** The existing limit is shared with the live eval (`DESIGN_HOSTED.md` 8.2). Open the Console, confirm the monthly spend limit is set and that its amount is below the monthly tolerance the human accepts for hosted use plus eval use together (the amount is the human's decision; this plan adds no new figure). Re-check weekly in the first month. The service's own 2.00 USD per UTC day budget resets on every restart and is only a soft limit (section 6 of the design).
+2. **Google Cloud billing budget and alerts (alerts only, not a cap).** Console, Billing, Budgets and alerts, "Create budget" scoped to the project: set the budget amount to the human's monthly tolerance for Google charges (the design expects 0 within free tiers, so any non-zero charge is an anomaly) and alert thresholds at 50, 80 and 100 percent, email to the admin. A budget does not stop spending (section 9 above). The cost of budget alerts was not read and is an accepted open risk (A21): AT-6 checks the billing page. Optional kill switch (a Pub/Sub action that disables billing or scales the service to zero) adds moving parts; leave it out unless the human asks.
+3. Console check, once: Cloud Run service page shows max instances 1 and min instances 0. Billing reports page: filter by project, confirm no fixed-charge SKU after AT-6.
+
+### 14.8 Log retention (30 days), rollback, emergency stop and teardown
+
+Retention (AT-5; `DESIGN_HOSTED.md` 7.4, sources S9, S10):
+1. Before the first real question: `gcloud logging buckets describe _Default --location=global --project=PROJECT_ID` and confirm `retentionDays: 30`.
+2. Make it explicit and drift-proof: `gcloud logging buckets update _Default --location=global --project=PROJECT_ID --retention-days=30` (applies going forward only). No custom bucket, sink or exclusion is needed.
+3. The 30 days apply to everything in `_Default` for the project. There is no per-entry deletion on request; the notice promises retention-based deletion only. Traces hold question text and the user's email and the admin can read them.
+4. Do not raise retention above 30 days: S11 lists a retention charge only beyond 30 days.
+
+Rollback (a bad revision, a failed check):
+1. `gcloud run revisions list --service=SERVICE --region=REGION`, then `gcloud run services update-traffic SERVICE --region=REGION --to-revisions=PREVIOUS_REVISION=100` (verify). Confirm with one question. Sessions end and counters reset on any revision change; there is no data to restore (no memory store).
+2. A wrong secret version: deploy a new revision pinned to the previous version number.
+3. Keep the previous image digest in the registry until the new one has passed AT-4 and AT-6 (a second tag may cross the free Artifact Registry amount, section 14.9; delete old images afterwards).
+
+Emergency stop, fastest first:
+1. Remove all principals from the IAP access list (no redeploy, effective at IAP; propagation delay unmeasured until AT-3).
+2. `gcloud run services update SERVICE --region=REGION --max-instances=0` (verify; or delete the service).
+3. Revoke the Anthropic key in the Console (stops spend within seconds; also stops the live eval).
+
+Teardown (leave nothing billable):
+1. Delete the Cloud Run service; delete the images and the repository in Artifact Registry; delete the secret `anthropic-api-key` (all versions); delete the service account `psa-runtime`.
+2. Delete the IAP OAuth client and the consent screen app (Google Auth Platform) if the project is not reused.
+3. No log cleanup step is needed: the logs age out under the 30-day retention, or go with the project.
+4. Either delete the whole project (simplest; unbilled after the shutdown period) or unlink billing. Delete the billing budget.
+5. Rotate or revoke the Anthropic key if it will not be used (note the eval depends on it). Check that the billing page shows no active resources and no charge line.
+
+### 14.9 Zero fixed monthly cost rule and the flagged components
+
+The rule (NFR-15, ADR-33): the hosted deployment has zero fixed monthly infrastructure cost: no load balancer and no component with a fixed monthly charge. Verified prices below are copied from `DESIGN_HOSTED.md` 10, each read on its official page on 2026-12-08; nothing here is from memory. Fixed-charge components are flagged as FIXED and are out of scope; adding any of them stops and goes to the human.
+
+| Item | Rule for this runbook | Source URL (retrieved 2026-12-08) |
+|---|---|---|
+| IAP enabled directly on Cloud Run | no charge for the IAP feature set used; no load balancer needed | https://cloud.google.com/iap/pricing ; https://docs.cloud.google.com/iap/docs/enabling-cloud-run |
+| Cloud Run, request-based billing, min instances 0 | not billed while idle; free tier of 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests per month; requests denied by IAM policy are not billed | https://cloud.google.com/run/pricing |
+| FIXED: `min-instances` of 1 or more | idle rate 0.0000025 per vCPU-second and per GiB-second; about 9.72 USD per month for 1 vCPU and 0.5 GiB kept warm (arithmetic in the design). Never set | https://cloud.google.com/run/pricing |
+| FIXED: Cloud Run Ambient networking sidecar | 10 USD per month per sidecar while an instance runs. Not used | https://cloud.google.com/run/pricing |
+| FIXED: external load balancer (IAP via load balancer) | charges apply per the IAP pricing page; not used | https://cloud.google.com/iap/pricing |
+| FIXED: Serverless VPC Access connector, committed use discounts | compute charge or a commitment. Not used | https://cloud.google.com/run/pricing |
+| Chrome Enterprise Premium features of IAP (customization, custom access levels, device attributes) | paid; not used; the consent-screen step must show no purchase (risk 4) | https://cloud.google.com/iap/pricing |
+| Secret Manager | first 6 active versions free; first 10,000 access operations per month free | https://cloud.google.com/secret-manager/pricing |
+| Cloud Logging, `_Default` 30 days | storage includes up to 30 days; first 50 GiB per project per month free; a retention charge applies only beyond 30 days | https://cloud.google.com/logging/pricing |
+| Artifact Registry | first 0.5 GiB-month free, then about 0.10 USD per GiB-month; the image is about 328 MB locally (compressed stored size not measured) | https://cloud.google.com/artifact-registry/pricing |
+
+Not read and therefore unpriced: Cloud Billing budget alerts, Cloud Monitoring and uptime checks (none planned: an IAP-protected `/health` cannot be probed from outside), networking beyond the free GiB. Do not add an uptime check. The Anthropic API is the only expected cost (about 0.01 USD per question typical, 0.08 hard cap per question, project data); it is variable, not fixed, and is bounded by the workspace limit.
+
+### 14.10 Acceptance tests AT-1 to AT-6: ordered human-run checklist
+
+Run in this order. Record each result (command output, time, pass or fail) in `TEST_PLAN.md` under a new "hosted rollout" heading. Do not give the URL to any user before AT-4 passes. Steps that use a live model call are one question only.
+
+**AT-1 lock-down (before any user is added).**
+1. `gcloud run services get-iam-policy SERVICE --region=REGION` lists no `allUsers` and no `allAuthenticatedUsers`, and lists exactly one invoker: `serviceAccount:service-PROJECT_NUMBER@gcp-sa-iap.iam.gserviceaccount.com` with `roles/run.invoker`.
+2. `gcloud run services describe SERVICE --region=REGION` shows `Iap Enabled: true` (S1) and max instances 1, min instances 0.
+- PASS: every condition in steps 1 and 2 holds (no public principal, exactly the one invoker, `Iap Enabled: true`, max 1, min 0). FAIL: any other principal or IAP not enabled: remove the grant or fix it, re-run AT-1, do not continue.
+
+**AT-2 anonymous.**
+1. From a private browser window with no Google session and from `curl -i https://SERVICE_URL/` (no credentials) request the `run.app` URL; also `/health` and `/chat` (POST with an empty JSON body).
+- PASS: no application content for any of them (a Google sign-in redirect or a 401 or 403 from IAP or Cloud Run; no chat page, no JSON from the app, no `/health` body). FAIL: any application response: run the emergency stop (14.8), repair AT-1, restart at AT-1.
+
+**AT-3 access list (second real Gmail account).**
+1. Admin account is on the list. With the second Gmail account (not listed), open the URL in a private window and sign in: expect refusal (IAP access denied). If the consent screen blocks sign-in itself ("Testing" status, unverified app), record it and add the account as a test user or publish the app (14.2 step 6), then retry.
+2. Add the second account (14.5). Reload: the page loads with no redeploy. Record the time from adding to first success.
+3. Remove it again. Reload and retry until refused; record the delay.
+- PASS: refused when not listed, works after adding without a redeploy, refused again after removal, both delays recorded (an unusually long removal delay is recorded as a finding for the human, not an automatic fail). FAIL: access without being listed, or no refusal after removal within a reasonable wait (then use the emergency stop for urgent removals and report to the human).
+
+**AT-4 identity (GO/NO-GO).** Use the admin account, add the second account again for this test.
+1. Open the URL in a normal browser window while signed in: the page loads with the notice bar fixed at the top (this is also the first real browser look at H6; confirm it renders and a reply renders).
+2. Start a session and ask one real, cheap, in-scope question. Expected: a normal answer, no 401.
+3. In Cloud Logging (Logs Explorer, resource Cloud Run Revision, service SERVICE) find that question's trace record. Its `user` field must equal the signed-in account email in lowercase, and no `Authorization`, cookie or key value appears in any line.
+4. Confirm the JWT reached the container and verified with the deployed audience: there is no `unauthenticated` or `identity_mismatch` record for this flow, and the first real fetch of the Google IAP public keys worked (a key-fetch failure would show as a 401; the first failed fetch blocks a retry for 5 minutes, design 13.1 note e).
+5. Open the service URL with a second account in a second browser profile and confirm each account sees only its own session (a session id from one cannot be used by the other: 404).
+6. Confirm the deploy carried `PSA_HOSTED=1`: the chat page loading in step 1 proves it (local mode answers `GET /` with 404, and an anonymous request never reaches the container behind IAP, so there is nothing to probe from outside). Also check the revision's environment variables in the console show `PSA_HOSTED`, `PSA_IAP_AUDIENCE` and `PSA_LLM=live`.
+- PASS (GO): steps 1 to 6 hold, in particular `user` equals the verified email. FAIL (NO-GO): no identity reaches the container, verification fails with the deployed `aud`, or `user` is empty or wrong. STOP RULE: if AT-4 fails, hosting stops. Run the emergency stop (14.8 step 1 and 2), tell no user, do not try an app change, a load balancer or `--allow-unauthenticated` as a workaround (cost rule, ADR-33, lock-down rule), record the evidence in `TEST_PLAN.md` and return the question to the human. Only a wrong `PSA_IAP_AUDIENCE` string is a legitimate quick fix: correct it with `--update-env-vars` (a new revision), then re-run AT-4 once; a second failure is NO-GO.
+
+**AT-5 retention and notice.**
+1. `gcloud logging buckets describe _Default --location=global --project=PROJECT_ID` shows `retentionDays: 30`.
+2. The notice is visible at the top of the page and is exactly the sentence in `DESIGN_HOSTED.md` 7.1; the `POST /session` JSON (browser developer tools, Network tab) carries it in a separate `notice` field, and no reply text contains it.
+- PASS: both hold. FAIL: retention is not 30 (set it per 14.8 and re-check) or the notice is missing or altered (code defect: stop, report).
+
+**AT-6 limits and cost.**
+1. Ask one real question (the AT-4 question counts if its trace carries a cost line). Compare three sources: the trace `cost` line in Cloud Logging, the question's cost in the answer or trace, and the Anthropic Console usage page for the workspace (allow for reporting delay).
+2. Billing page (console, Billing, Reports, filter this project): no fixed-charge line, no SKU for load balancing, Cloud Run minimum instances, sidecar, VPC connector or IAP customization. Costs for Cloud Run, Secret Manager, Logging and Artifact Registry are 0 or within free tiers (billing reports can lag a day: re-check the next day).
+3. Confirm the 14.7 budget alert exists, the Anthropic spend limit is set, and `max-instances 1`, `min-instances 0` are still shown.
+- PASS: the three cost views agree within the reporting delay (about 0.01 USD typical, never above the 0.08 cap), and no fixed-charge line. FAIL: a fixed-charge line, a cost mismatch that cannot be explained, or an uncapped setting: run the emergency stop, remove the component, and report to the human before continuing.
+
+Rollout is complete when AT-1 to AT-6 all pass and are recorded. Then, and only then: give the URL to the listed users, tell them the notice, and review the Anthropic usage page weekly in the first month.
