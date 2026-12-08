@@ -95,3 +95,7 @@ A21. Q-Hosted (H-D7), answered 2026-12-08 (items 32-37). DESIGN_HOSTED.md revisi
   - D-12 (item 37): expansion proposals P1-P5 stay proposals only, nothing planned.
   - Open risks accepted for now: budget-alert pricing unread (the AT-6 billing page check covers it), and the GA date is cited from the Cloud Run release notes.
   - Constraints: D5 still applies (paper only for cloud: no cloud resources, no accounts, no spend). Building H5 needs only a local container with `PSA_LLM=mock`, removed afterwards (D6). No live eval runs.
+A22. Q-CloudPlan, answered 2026-12-08 (items 38-39). Cloud plan approved.
+  - Cleanup first (item 39): in DEPLOY_CLOUD_PLAN.md, cut sections 3, 9, 10 and 13 down to one-line pointers to DESIGN_HOSTED.md and section 14, removing the old Fly.io recommendation and every unverified price. Keep section 14 (runbook) and the local container check unchanged. Docs only; the architect reviews.
+  - Then set the phase to Done (item 38). I will run the rollout myself when I choose, following DEPLOY_CLOUD_PLAN.md section 14 and AT-1 to AT-6, with AT-4 as the go/no-go check; I will record the results in TEST_PLAN afterwards. The loop does not run any rollout step.
+  - Constraints: D5 still applies to the loop (no cloud resources, no accounts, no spend). No live eval runs. No product code changes.
