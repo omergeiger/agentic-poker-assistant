@@ -1,6 +1,6 @@
 # Local deployment (macOS)
 
-Status: verified from a clean copy of the project tree (cycle 19). Everything here runs on one Mac, nothing is deployed
+Status: final (cycle 28); setup and smoke test verified from a clean copy of the project tree. Everything here runs on one Mac, nothing is deployed
 anywhere (D5). Mock mode needs no API key and no network after setup.
 
 ## Prerequisites
@@ -39,8 +39,26 @@ starts: `/health` reports `"llm": "no_key"` and `/chat` returns 503.
 In live mode the app reads `ANTHROPIC_API_KEY` from the process environment first, then from
 `a local key file outside the repo` (a `KEY=VALUE` file outside the repo; `.env.example` shows the variable
 name with a placeholder). The key is held in memory only: never written to `os.environ`, a file, a log or a trace. The
-project does not read a `.env` inside the tree; `.env` and `.venv/` are git-ignored anyway. Do not paste the key into
+project does not read a `.env` inside the tree; `.env` and `.venv/` are git-ignored anyway. Never set `ANTHROPIC_API_KEY` in a shell profile, Claude settings or any committed file, and do not paste it into
 chat, docs or commands. The test suite and the smoke test run with the key removed from the environment.
+
+## Configuration
+
+Defaults live in `config/default.yaml`; an environment variable overrides the yaml. Useful variables (all optional, see
+`.env.example`): `PSA_LLM` (`mock` for no key), `PSA_HOST`, `PSA_PORT`, `PSA_MEMORY_BACKEND` (`file` skips the MCP server),
+`PSA_LOG_LEVEL`, `PSA_LIVE_PLAY_POLICY`.
+
+### Switching live_play_policy (refuse or warn)
+
+`live_play_policy` decides what happens to a question about a hand being played right now. Default is `warn`.
+
+- `warn`: answered like any other question; the reply ends with the fixed offline-study-advisor warning.
+- `refuse`: canned refusal, no model call (D1 behavior).
+
+Switch for one run: `PSA_LIVE_PLAY_POLICY=refuse .venv/bin/python -m poker_assistant serve`. Switch permanently: edit
+`live_play_policy:` in `config/default.yaml`. Any other value is rejected at startup. The eval harness always runs with
+`refuse`, whatever the config or env says, so golden-set results stay comparable. Check the effective value by asking a
+live-play question in mock mode and looking for the warning (warn) or the refusal (refuse).
 
 ## Smoke test
 
