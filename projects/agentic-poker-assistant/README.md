@@ -39,6 +39,39 @@ curl -s localhost:8787/health
 curl -s localhost:8787/chat -d '{"session_id":"me","message":"what is a flush draw?"}'
 ```
 
+## Hosted API (iteration 2, paper design: `docs/DESIGN_HOSTED.md`)
+
+Hosted mode is off by default. It is switched on with `PSA_HOSTED=1` plus `PSA_IAP_AUDIENCE` (the IAP audience string; startup
+fails without it). Behind Google IAP the service reads the verified `x-goog-iap-jwt-assertion`; a missing or invalid identity is
+401. Nothing here has been deployed; no cloud resource exists.
+
+- Notice: the log notice is a separate `notice` field of the `POST /session` reply, never part of an answer. Exact text:
+
+  > Notice: your questions and the assistant's answers, together with your Google account email, are logged for 30 days for operation and cost control, then deleted. Do not enter personal data or details of a live real-money hand. The assistant does not remember you between sessions.
+
+- Sessions: `POST /session` returns 201 with `{"session_id": "...", "notice": "..."}`. The id is server-issued and bound to the
+  caller's IAP email. `/chat` and `/session/end` with a missing, expired or another user's id return the same 404
+  `session_not_found`. Hosted `/chat` never creates a session.
+- Limits: 30 requests per minute (429 `rate_limited`), one question at a time (429 `busy`, `Retry-After`), and a global budget
+  of 2.00 USD per UTC day (503 `service_budget_exceeded`, `Retry-After` is the seconds to the next UTC midnight; no model call is
+  made). Clients must honor `Retry-After` and not retry a budget 503 in a loop. A full session table (50 sessions, 1 hour idle
+  expiry) returns 503 `busy`.
+- `GET /health` is lock-free and answers status only. Hosted `DELETE /memory` clears only the caller's sessions.
+
+### Ops notes
+
+- A restart resets the counters. The window and the daily budget live in RAM, so a restart, a new revision, a crash or a scale to
+  zero starts the day again at 2.00 USD. They are soft limits against mistakes. The real cap is the Anthropic Console workspace
+  spend limit; set it below the monthly amount you accept. A 500 from an agent exception adds no cost to the counter.
+- Switch `live_play_policy` with an env var as a new revision: set `PSA_LIVE_PLAY_POLICY=refuse` (or `warn`) on the service and
+  deploy it as a new revision. The value is read at startup, any other value stops the start, and the revision change also
+  resets the counters above.
+- Logs: traces go to stdout and Cloud Logging `_Default` (30 days). There is no deletion on request; retention only, as the
+  notice says. The admin can read the traces, including question text and the account email, for those 30 days. There is no memory volume (`PSA_MEMORY_BACKEND=none`).
+- One user can fill the 50-slot session table with `POST /session` calls and block others for up to an hour; there is no
+  per-user quota. The remedy is a restart (a new revision).
+- A budget 503 and a `busy` 429 each use one slot of the per-minute window.
+
 ## Live-play policy
 
 `live_play_policy` in `config/default.yaml` (or the env var `PSA_LIVE_PLAY_POLICY`) decides what happens to a question about a
@@ -56,7 +89,7 @@ rejected at startup. Prompt-injection and out-of-scope handling are the same in 
 ## Tests and smoke check
 
 ```
-env -u ANTHROPIC_API_KEY PSA_LLM=mock .venv/bin/pytest -q
+env -u ANTHROPIC_API_KEY PSA_LLM=mock .venv/bin/python -m pytest -q
 PSA_LLM=mock .venv/bin/python scripts/smoke_test.py            # starts serve, checks /health and /chat, stops it, checks the port
 ```
 

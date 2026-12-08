@@ -73,7 +73,7 @@ reply), stops the server and verifies nothing listens on the port. Exit 0 means 
 ## Tests
 
 ```
-env -u ANTHROPIC_API_KEY PSA_LLM=mock .venv/bin/pytest -q    # 976 tests, about 2 minutes, mocked LLM
+env -u ANTHROPIC_API_KEY PSA_LLM=mock .venv/bin/python -m pytest -q    # 976 tests, about 2 minutes, mocked LLM
 ```
 
 The offline eval (`python -m poker_assistant eval --mode mocked`) needs no key. A live eval spends API credits and
@@ -104,3 +104,5 @@ nothing, and `pgrep -fl poker_assistant` prints nothing.
 - C helper build fails: install the Xcode command line tools and re-run setup.
 - `python3` older than 3.11: install a newer Python and remove `.venv` before re-running setup.
 - Tables look stale or a check fails: `.venv/bin/python scripts/generate_tables.py` regenerates and validates them.
+
+Hosted API, limits and ops notes (iteration 2, not deployed): see the "Hosted API" section of `README.md`.
