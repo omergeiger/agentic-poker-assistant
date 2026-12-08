@@ -5,13 +5,15 @@ account, no cloud resource, no push, no spend. The only thing built is the conta
 (see "Local container check"), and it was removed afterwards. Prices below are approximate list prices recalled from
 public pricing pages and must be re-checked on the day the human picks a target; treat them as order-of-magnitude.
 
-> **Cycle 31 pointer (human A19):** the hosted multi-user design (Cloud Run, per-user auth, session ownership, limits, notice,
-> 30-day trace retention, increments and sign-off gate H-D7) is in `DESIGN_HOSTED.md`; where it differs from this baseline, it wins.
+> **Cycle 32 pointer (human A20):** the hosted multi-user design is `DESIGN_HOSTED.md` (revision 2) and it wins wherever it differs from this
+> baseline. It replaces app-level tokens with Identity-Aware Proxy enabled directly on Cloud Run (no load balancer), sets a zero-fixed-monthly-cost
+> rule, makes the hosted service share the existing Anthropic workspace and key with the live eval, and keeps traces 30 days in the default Cloud Logging bucket.
+> Conflicts with this file: section 3 (Fly.io recommendation), section 4 (separate key), section 8 (authentication, rate limiting at a proxy, `refuse` for shared services),
+> section 9 layer 1 (dedicated workspace), section 10 (prices and Fly.io totals), section 13 (app bearer token item). Read those as superseded for the hosted service.
 >
-> **Price status (retrieved 2026-12-08):** every price in sections 3, 9 and 10 below was written from memory in cycle 29 and is
-> **unverified - not retrieved**. Only the Cloud Run, Secret Manager, Artifact Registry and Cloud Logging figures in
-> `DESIGN_HOSTED.md` section 10 carry a source URL and retrieval date (and those are second-hand search summaries, because the
-> pricing page fetches were truncated). Fly.io and AWS figures were not re-checked at all. Do not rely on any figure here.
+> **Price status (retrieved 2026-12-08):** every price in sections 3, 9 and 10 below was written from memory in cycle 29 and is **unverified - not retrieved**; do not rely on any of them.
+> Verified prices for Cloud Run, IAP, Secret Manager, Cloud Logging and Artifact Registry, each with URL and retrieval date, are in `DESIGN_HOSTED.md` section 10.
+> Fly.io and AWS figures were not re-checked at all.
 
 > **Cycle 30 update (human A18, pending approval):** the recommendation in section 3 (Fly.io, chosen because of the single-writer
 > file memory) and the persistence discussion in section 5 are under review. `PROPOSAL_MEMORY_AND_CLOUD.md` proposes running the hosted
@@ -102,8 +104,7 @@ The human chooses; nothing is created until they do.
   never writes it to `os.environ`, a file, a log or a trace.
 - The key is never an image layer, a Dockerfile `ENV` or `ARG`, a CI variable echoed in logs, or a file in the repo.
   `.dockerignore` and `.gitignore` exclude `.env`. The secret scan (section 11) is a pre-push gate.
-- Use a key created for this service only, not the personal development key, so it can be rotated or revoked
-  independently. Rotation: create new key, update the platform secret, restart or redeploy, revoke old key.
+- Baseline advice was a key created for this service only so it can be rotated or revoked independently. For the hosted service the human chose (A20) to share the existing workspace and key with the live eval for the small-group phase; consequences in `DESIGN_HOSTED.md` section 8.2. Rotation: create new key, update the platform secret, restart or redeploy, revoke old key.
 - Grant the runtime identity read access to this one secret only (Cloud Run service account with
   `secretmanager.secretAccessor` on that secret; an App Runner instance role scoped to one secret ARN; on Fly only the
   app has the secret).
@@ -150,8 +151,7 @@ Traces (`/data/traces`, JSONL) contain question text; keep them on the volume wi
 
 - Bind address: DESIGN 4.10 defaults to localhost only; the image sets `PSA_HOST=0.0.0.0` so the platform can route to it.
   This is deliberate and is why the auth layer below is mandatory. Locally, publish with `-p 127.0.0.1:8787:8787`.
-- Authentication: add before any public URL exists. Minimum: bearer token checked at a reverse proxy, or platform IAM
-  (Cloud Run), or private networking only. Without it anyone can spend the Anthropic budget and read or wipe `/memory`.
+- Authentication: add before any public URL exists. Minimum: platform IAP on Cloud Run (A20; `DESIGN_HOSTED.md` section 3), or a bearer token checked at a reverse proxy, or private networking only. Without it anyone can spend the Anthropic budget and read or wipe `/memory`.
 - Rate limiting at the proxy or platform (for example 30 requests per minute per client) as the first line before the spend caps in section 9.
 - `live_play_policy`: the code default is `warn` (a live-play question is answered and the reply ends with the fixed
   study-advisor warning). For a personal service behind auth, `warn` is fine. **For any public or shared service, set
@@ -164,8 +164,7 @@ Traces (`/data/traces`, JSONL) contain question text; keep them on the volume wi
 
 Four layers; the cloud platforms do not offer a hard cap, so the Anthropic-side limit (layer 1) is the real ceiling.
 
-1. **Anthropic workspace spend limit (hard).** Create a dedicated workspace for this service in the Anthropic console, issue
-   the service key from that workspace, and set a monthly spend limit (suggested 10 USD to start) and, if desired, a
+1. **Anthropic workspace spend limit (hard).** Baseline: a dedicated workspace for this service (hosted: shared with the live eval by A20 decision, see `DESIGN_HOSTED.md` 8.2). Set a monthly spend limit (suggested 10 USD to start) and, if desired, a
    per-key rate limit. When the limit is reached the API refuses calls; the app answers with its normal error and
    `/health` is unaffected. This bounds the largest cost item whatever else happens.
 2. **App-side limits (already built).** `cost_cap_usd` 0.08 per question, input and output token totals per question,
@@ -225,6 +224,6 @@ The live path in the container was not run (no key was used in this cycle).
 ## 13. Open items for iteration 2
 
 - Human: choose the target and whether the service is private or public (drives `live_play_policy`, auth and retention).
-- Developer: optional bearer-token check inside the app (a few lines in `api.py`) so auth does not depend on the platform.
+- Developer: no app-level token check (A20 chose IAP; `DESIGN_HOSTED.md` section 3).
 - Developer: managed memory backend only if per-user persistence is wanted on Cloud Run or multi-instance; if A18 is approved, instead build `memory_backend: none` and the stdout trace sink (PROPOSAL_MEMORY_AND_CLOUD.md section 5).
 - Re-verify all prices and the Anthropic workspace-limit feature in the console on decision day.

@@ -337,3 +337,5 @@ Not part of iteration 1; listed so scope stays honest.
 - M2: cloud always-on service (plan per D5; iteration 2 delivers plan and Dockerfile only, no resources until the human approves).
 - M3: solver-grade GTO outputs (mixed frequencies, sizings) via a solver or licensed solver data.
 - Later, optional: tournament push/fold and ICM.
+
+Hosted deployment: see docs/DESIGN_HOSTED.md (proposed, pending human sign-off H-D7); all hosted requirements, ADRs and acceptance tests live only there.

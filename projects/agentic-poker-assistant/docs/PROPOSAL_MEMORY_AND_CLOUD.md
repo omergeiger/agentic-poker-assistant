@@ -1,5 +1,7 @@
 # PROPOSAL - Long-term memory and cloud target (human answer A18)
 
+> Superseded for hosting (cycle 32, A19, A20): the hosted design is `DESIGN_HOSTED.md`; its authentication (IAP), limits, prices and retention replace the Cloud Run parts here. The "828 passed" figure below was the suite count when this was written; the current suite is 1237.
+
 Status: proposed, awaiting human approval. Paper only: no product code, PRD or DESIGN file was changed, no live eval was run,
 no cloud resource exists (D5). Author: architect, cycle 30. Baseline reviewed: PRD (signed off), DESIGN.md (approved),
 TEST_PLAN.md, DEPLOY_CLOUD_PLAN.md (cycle 29), and `src/poker_assistant/` as of commit 1c5e679.

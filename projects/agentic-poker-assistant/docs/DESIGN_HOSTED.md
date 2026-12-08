@@ -1,469 +1,423 @@
-# DESIGN_HOSTED - Hosted multi-user deployment on Google Cloud Run (human answers A18, A19)
+# DESIGN_HOSTED - Hosted multi-user deployment on Google Cloud Run behind IAP (human answers A18, A19, A20)
 
-Status: PROPOSED, paper only, awaiting human sign-off (section 15, Hosted sign-off gate H-D7). Author: architect, cycle 31.
-No product code, PRD.md or DESIGN.md was changed or reopened; they stay approved. Changes are expressed as proposed
-amendments (section 11). No cloud account or resource exists, nothing was spent (D5), no live eval was run, no server was
-started (D6). The API key and the secrets file were not read (D4, D9).
+Status: PROPOSED (revision 2, cycle 32), paper only, awaiting a new human sign-off (section 15, Hosted sign-off gate H-D7). Author: architect.
+Revision 2 replaces the app-level token authentication of revision 1 with Identity-Aware Proxy (A20). No product code, PRD.md or
+DESIGN.md was changed or reopened (they stay approved; each gets only a one-line pointer to this file). No cloud account or resource
+exists, nothing was spent (D5), no live eval was run, no server was started (D6). The API key and the secrets file were not read (D4, D9).
+This document holds all hosted requirements, ADRs and acceptance tests (A20 item 28); the H-D7 sign-off covers all of it.
 
-Baseline read: `docs/PROPOSAL_MEMORY_AND_CLOUD.md` (A18), `docs/DEPLOY_CLOUD_PLAN.md`, `docs/DESIGN.md`, `docs/PRD.md`,
-`Dockerfile`, `src/poker_assistant/api.py`, `session.py`, `trace.py`, `agent.py` (Reply), `config/default.yaml`.
-Numbering used below continues the signed-off documents: highest existing items are ADR-22, FR-39, NFR-13, AC-37
-(AC-37 is already taken by the PRD "no cloud resource in iteration 1" criterion, so the memory acceptance criteria that
-the A18 proposal called AC-37/AC-38 are renumbered AC-38/AC-39 here). ADR-23 is the A18 memory decision, carried over.
+Baseline read: `docs/PROPOSAL_MEMORY_AND_CLOUD.md` (A18), `docs/DEPLOY_CLOUD_PLAN.md`, `docs/DESIGN.md`, `docs/PRD.md`, `Dockerfile`,
+`src/poker_assistant/api.py`, `session.py`, `trace.py`, `agent.py` (Reply), `config/default.yaml`.
+Numbering continues the signed-off documents: highest existing items are ADR-22, FR-39, NFR-13, AC-37 (AC-37 is the PRD "no cloud
+resource in iteration 1" criterion, so the A18 memory criteria are renumbered AC-38/AC-39 here). ADR-23 is the A18 memory decision.
 
-## 1. Decisions taken by the human (A19, not re-litigated)
+## 1. Decisions taken by the human (A19, A20; not re-litigated)
 
-- Hosted mode runs `memory_backend: none` (code kept; local default stays `mcp`, so the MCP integration remains), traces go to
-  stdout and so to Cloud Logging, platform is Google Cloud Run: stateless, scale to zero, max instances 1. In-progress
-  conversations live in RAM and end when the instance idles or restarts.
-- Users: the admin (the human) plus a group controlled by an enable-list.
-- Traces keep question text for 30 days; users are told by a one-line notice at session start and in the API docs.
-- Live play: hosted uses D1 as amended (default `warn`, ADR-21).
-
-What this document adds: identification and authentication, user management without redeploy, session ownership, per-user and
-global rate and cost limits, the notice and retention configuration, and the increments, tests, rollout, cost and risks.
+- Hosted mode runs `memory_backend: none` (code kept; local default stays `mcp`), traces go to stdout and so to Cloud Logging, platform is
+  Google Cloud Run: stateless, scale to zero, max instances 1. In-progress conversations live in RAM and end when the instance idles or restarts.
+- Authentication (A20 item 1): Identity-Aware Proxy (IAP) enabled directly on the Cloud Run service (`--iap`; GA 2026-03-13, verified, source S2).
+  Users sign in with Google in a browser. The enable-list is the IAP access list, managed by the admin in the console or gcloud, no redeploy.
+  Dropped: token code (`auth.py`, `psa_users.py`), enable-list secret and reload, failed-auth throttle, org-policy questions (old D-2, D-3).
+- Cost rule (item 2): zero fixed monthly infrastructure cost. No load balancer, no component with a fixed monthly charge; any such
+  component is out of scope and flagged (section 10.3).
+- Identity (item 4): the app reads the user's email from the IAP header, trusted only because the service is locked to IAP. Sessions are
+  server-issued and bound to that email. Traces record the email.
+- Limits (item 5, 6): service-wide only, no per-user quotas: 2.00 USD per UTC day, 30 questions per minute, one question at a time; per-question
+  caps unchanged. In-memory counters reset on restart (soft limits); the Anthropic workspace limit is the hard ceiling.
+- Anthropic workspace (item 7): shared with the live eval (section 8.2).
+- Client (item 8): MVP is H6, a minimal web chat page behind IAP.
+- Notice (item 9): fixed at the top of the web page; separate `notice` field when an API session starts; README API section. Never in answer text.
+- Live play: D1 as amended (default `warn`, ADR-21); switch by environment variable plus new revision (item 12, confirmed).
+- Retention (item 13): question text and user email kept 30 days, deletion by retention only (confirmed).
 
 ## 2. Target architecture
 
 ```mermaid
 flowchart LR
-  U[User client: curl or script, HTTPS] -->|Bearer token| H
-  subgraph INST[Cloud Run instance, max instances 1, stateless, scale to zero]
-    H[Handler: auth, then limits, then lock] --> S[Service: session table with owner]
+  B[User browser: Google sign-in] -->|HTTPS| IAP[IAP on the Cloud Run service]
+  IAP -->|only caller allowed: IAP service agent, roles/run.invoker| H
+  subgraph INST[Cloud Run instance, max instances 1, min 0, stateless]
+    H[Handler: identity from IAP header, then limits, then lock] --> S[Service: session table with owner email]
     S --> A[Agent, memory none]
     A -->|HTTPS, key passed explicitly| AN[Anthropic API]
     S --> T[Tracer, stdout sink]
-    H -.reload every 30 s.-> UF[(users.json, mounted secret volume)]
+    H --> W[GET /: static chat page]
   end
-  SM[(Secret Manager: psa-users, anthropic key)] -->|volume read on access| UF
-  SM -->|env at instance start| A
-  T -->|stdout JSON lines| CL[(Cloud Logging bucket psa-traces, 30 days)]
-  ADM[Admin: gcloud secrets versions add] --> SM
+  ACL[(IAP access list: roles/iap.httpsResourceAccessor, set by admin)] --> IAP
+  SM[(Secret Manager: anthropic key)] -->|env at instance start| A
+  T -->|stdout JSON lines| CL[(Cloud Logging _Default bucket, 30 days)]
 ```
 
-Request order inside the process (all before the global agent lock, so a rejected request never waits behind a slow question):
-1. Parse and size-check the request (existing 64 KB cap).
-2. Authenticate: `Authorization: Bearer <token>` -> SHA-256 -> lookup in the enable-list -> `User` or 401.
-3. Per-user and global rate limit, daily cost budgets -> 429 / 503 with `Retry-After`.
-4. Take the lock; resolve the session and check ownership (404 if not the caller's); run `Agent.ask`.
-5. Record the actual cost of the answer against the user's and the global daily budget.
+Request order inside the process (all before the agent lock, so a rejected request never waits behind a slow question):
+1. Parse and size-check the request (existing 64 KB cap). In hosted mode, `POST` requires `Content-Type: application/json` and header `X-PSA-Client: web` (section 5.4).
+2. Identity: read the IAP email header (section 3.3); absent or malformed -> `401 unauthenticated`, no model call.
+3. Service-wide limits (section 6): per-minute window, daily budget; one-at-a-time by non-blocking lock acquire -> 429 or 503 with `Retry-After`.
+4. Resolve the session and check the owner (404 if not the caller's); run `Agent.ask`.
+5. Record the actual cost of the answer against the daily budget.
 
-Only `/health` is reachable without a token, and in hosted mode it returns just `{"status": ...}` (no model name, no version, no
-table state), so an anonymous scanner learns nothing and cannot reach the model.
+`/health` needs no identity (the Cloud Run startup probe is a platform call; behind IAP no outside client reaches it anyway) and returns only `{"status": ...}`.
 
-## 3. Identification and authentication (item 1)
+## 3. Identification and authentication (A20 item 1, 3, 4)
 
-### 3.1 Options compared
+### 3.1 Options considered (decided by the human in A20)
 
-| Criterion | A. Cloud Run IAM invoker list (`--no-allow-unauthenticated`, `roles/run.invoker` per user) | B. App-level allowlist with per-user hashed bearer tokens (recommended) |
-|---|---|---|
-| Who may call | Principals with a Google identity and the invoker role; every request must carry a Google-signed ID or access token (source 1) | Anyone holding a token the admin issued |
-| Client effort | Users need a Google account and a way to mint short-lived tokens (gcloud, or `gcloud run services proxy`); not workable for non-technical group members and for scripts without Google libraries | One static header; works with curl and any HTTP client |
-| Does the app know who called | No by default. The platform checks IAM before the request reaches the container (source 1); the app sees no verified identity unless it validates the Google token itself, which needs a Google auth/JWT dependency (D3 cost) | Yes: the token maps to a user id the app controls |
-| Per-user limits and session ownership (items 3, 4) | Not possible without the identity above | Native: the user id is the key |
-| Add or remove a user | IAM policy binding change, no redeploy, but needs GCP IAM rights and a Google account for each user; propagation time not retrieved (unverified) | Edit the enable-list secret, no redeploy (section 4) |
-| Public endpoint exposure | None: unauthenticated requests are rejected by the platform before reaching the app | Public URL; every route except `/health` rejects bad tokens with a cheap 401 and no model call; spend is bounded by limits and the workspace limit |
-| Dependency on org policy | None | Needs the service to allow unauthenticated invocation; source 1 says this is possible "if your organization policy allows it". If the project's org policy forbids it, option B cannot be used as designed (open decision D-3) |
-| Revocation speed | Minutes (IAM) | Within one reload interval (30 s target) |
-| New code | None | About 120 lines plus an admin script (section 12) |
+| Option | Verdict |
+|---|---|
+| A. Cloud Run IAM invoker list only | Rejected by A20: users need Google tokens, app gets no verified identity |
+| B. App-level hashed bearer tokens (revision 1) | Superseded by A20: token code, enable-list secret, reload and throttle dropped |
+| C. IAP enabled directly on the Cloud Run service (no load balancer) | Chosen. Google sign-in in the browser, access list managed outside the app, no fixed cost (S2, S3, S4) |
+| D. IAP behind an external load balancer | Out of scope: a load balancer has a fixed monthly charge per the cost rule (S4 states load balancing charges apply); not priced here |
 
-### 3.2 Recommendation
+### 3.2 One-time setup for a project without an organization (paper; nothing executed)
 
-Option B: an app-level enable-list with per-user hashed bearer tokens, with the Cloud Run service allowing unauthenticated
-invocation at the platform layer and the app authenticating every route except `/health`. Reasons: it is the only option that
-gives the app a trusted user id, which items 3 and 4 need (ownership and per-user budgets); it works for non-Google users and
-plain HTTP clients; and it keeps revocation and onboarding in the admin's hands without a deploy. IAM invoker stays the right
-answer for an owner-only deployment and remains available as an extra layer if the org policy allows both (defense in depth),
-but then the caller must pass the Google token in a header that does not collide with the app token; whether Cloud Run
-supports a second header for that was not found in the page fetched (source 1 does not mention it), so it is unverified and is
-not part of the design.
+Source S1 (Cloud Run page, retrieved 2026-12-08) lists three modes: inside the organization, outside the organization, no organization. The project
+is likely a personal one (no organization), so:
+1. Enable the IAP API (S1). Roles needed by the admin on the project: Cloud Run Admin, IAP Policy Admin, Service Account User on the service identity, IAP Settings Admin, OAuth Config Editor (S1).
+2. Custom OAuth client is required. S5 (retrieved 2026-12-08): the Google-managed OAuth client "can only be used to manage access for internal users that are
+   within an organization"; a custom OAuth configuration is required to manage external users and "web applications that are in projects that aren't in a Google Cloud organization".
+3. Use the console for the first enablement (S1: "We recommend that you use the Google Cloud console when enabling IAP for the first time"; with gcloud in a project
+   without an organization you may see the warning "may require initial setup via the Cloud Console" because OAuth clients cannot be created programmatically).
+   Console path (S1): Cloud Run, the service, Security, "Require authentication", "Identity-Aware Proxy (IAP)"; then "Configure consent screen", audience type
+   External, "Auto generate credentials" (S1: IAP then "automatically sets up the custom OAuth client for you at the project level"). Manual alternative: Google Auth Platform
+   brand with Audience External, a Web application OAuth client with redirect URI `https://iap.googleapis.com/v1/oauth/clientIds/CLIENT_ID:handleRedirect`, applied with `gcloud iap settings set` (S1).
+   An Internal brand does not work for outside users (S1: "Out-of-org access isn't supported when your custom OAuth client brand is set to internal").
+4. First-time failure to know about (S1): "Setting IAM permissions failed" on first enablement in a new project; fix by enabling IAP again or setting the IAM policy by hand.
+5. The OAuth client secret is held by the admin and IAP settings; it is not an app secret and never enters the image or repo.
 
-### 3.3 Token and record format
+### 3.3 Adding and removing users, including people outside an organization
 
-- Token: `psa_` plus 32 random bytes, URL-safe base64 (about 43 characters, 256 bits). Generated offline by
-  `scripts/psa_users.py add <user_id>`, shown once to the admin, delivered to the user out of band. The token is never stored or logged
-  by the service.
-- Stored value: SHA-256 hex of the token. A fast hash is adequate because the secret is 256 bits of randomness (no dictionary
-  attack applies); comparison uses `hmac.compare_digest`.
-- Enable-list (JSON, one secret):
-  ```json
-  {"version": 1, "users": [
-    {"id": "admin", "token_sha256": "<hex>", "enabled": true},
-    {"id": "alice", "token_sha256": "<hex>", "enabled": true, "daily_cost_usd": 0.25}]}
-  ```
-  User id: `[a-z0-9_-]{1,32}`, unique, at most 15 users (keeps per-user session caps inside the global cap, section 5.3).
-  Optional per-user `daily_cost_usd` overrides the default budget. Unknown keys are rejected so typos cannot silently disable a limit.
-- Errors: missing, malformed, unknown or disabled token -> `401 {"error":{"code":"unauthorized","message":"missing or invalid token"}}`
-  with `WWW-Authenticate: Bearer`; the message is identical in all four cases (no user enumeration). Failed attempts are traced
-  with the token's first 6 characters of its hash only, never the token.
-- Failed-auth throttle: more than 20 failed attempts per minute across the service -> 429 for unauthenticated requests until the
-  window clears. Cloud Run's real client IP is not trusted for this (header handling not verified), so the throttle is global, not per IP.
-- Admin is an ordinary user entry with id `admin`; no special routes exist. All admin actions are Secret Manager and Cloud Run operations.
+- Console (S1): Cloud Run, the service, Security, IAP "Edit policy", add a principal. After the one-time OAuth setup, out-of-org principals are added the same way.
+- gcloud (S1): `gcloud iap web add-iam-policy-binding --member=user:USER_EMAIL --role=roles/iap.httpsResourceAccessor --region=REGION --resource-type=cloud-run --service=SERVICE_NAME`; remove with the matching `remove-iam-policy-binding`
+  (removal command spelling to be checked with `--help` on the day). Principals may be Google Accounts, Google Groups, service accounts or Workspace domains (S6, retrieved 2026-12-08); a Google Group managed by the admin is a convenient single entry.
+- No redeploy and no app code are involved. How quickly a removal takes effect is not documented in the pages read: unverified, measured at rollout (AT-3).
+- Each user needs a Google Account (a Gmail address is enough as far as the pages read state; the exact consent-screen behaviour for personal accounts is in section 16, risk 3).
+- Programmatic access (curl, scripts) with IAP uses extra OAuth or ID-token steps (S5 says custom clients allow "Browser flow and Programmatic access"); this design targets the browser and the web page. Script access is not designed, not tested, not promised.
 
-## 4. User management without redeploy (item 2)
+### 3.4 Lock-down: only the IAP service agent can invoke the service
 
-### 4.1 Mechanism (recommended)
+- Deploy with `--no-allow-unauthenticated --iap` (S1); never `--allow-unauthenticated`, never `allUsers` or `allAuthenticatedUsers` on the service.
+- Grant exactly one invoker: `roles/run.invoker` to `service-PROJECT_NUMBER@gcp-sa-iap.iam.gserviceaccount.com` (S1; the console grants it automatically, with gcloud it is explicit).
+- S1: "Cloud Run enforces IAP policies before performing IAM checks on the IAP service account", and IAP applies to "all ingress paths, including default run.app URLs", so the default URL does not need to be disabled and
+  keeping ingress at `all` is correct (an internal-only ingress would block browsers).
+- Verification (AT-1, AT-2, run by the human at rollout, never skipped): `gcloud run services get-iam-policy` lists no `allUsers` or `allAuthenticatedUsers` and only the IAP service agent with `roles/run.invoker`;
+  `gcloud run services describe` shows `Iap Enabled: true` (S1); an unauthenticated browser or curl request to the `run.app` URL does not return application content.
+- Whether the service agent is the only principal that may carry the invoker role is a property of the IAM policy the admin controls; the app cannot check it. A later accidental `allUsers` grant would let anyone forge the identity header (section 3.5). Mitigation: the rollout check, a recorded policy snapshot, and the optional JWT verification (D-10).
 
-The enable-list lives in one Secret Manager secret `psa-users`, mounted into the container as a file (secret as a volume, version
-`latest`), for example `/secrets/psa-users/users.json`, with `PSA_USERS_FILE` pointing at it. Source 2 (Cloud Run secrets page,
-fetched 2026-12-08) states: "When reading a volume, Cloud Run always fetches the secret value from the Secret Manager to use the
-value with the latest version", while "Environment variables are resolved at instance startup time". So a volume with `latest`
-picks up a new version without a new revision; an env-var secret would need a restart. (The page does not state the delay explicitly;
-the 30 s figure below is the app's own polling interval, not a platform guarantee. Measure it in the first rollout, section 13.)
+### 3.5 Identity: how the app learns who is calling
 
-Admin procedure (paper; no step executed):
-- Add or change a user: `scripts/psa_users.py add alice` prints the token once and writes the updated JSON to a local temp file
-  (kept outside the repo) -> `gcloud secrets versions add psa-users --data-file=<file>` -> delete the temp file.
-- Remove or suspend: `scripts/psa_users.py disable alice` (or remove the entry) -> same `versions add`.
-- Keep at most 5 enabled versions; destroy old ones, so the secret stays inside the free active-version allowance (section 10).
-- Command flags are written from the design, not verified against the CLI; check `gcloud secrets --help` at decision time.
+- Header: IAP passes the user's email in `X-Goog-Authenticated-User-Email` as `accounts.google.com:<email>` and a signed JWT in `x-goog-iap-jwt-assertion` (S7, retrieved 2026-12-08).
+  The app takes the email from the first header (strip the `accounts.google.com:` prefix, lowercase, validate as a plain email of at most 254 characters) and uses it as the user id for ownership, traces and logs.
+  If that header is missing but the JWT header is present, the app uses the `email` claim from the JWT payload, decoded with `base64` and `json`, signature not checked (same trust level, same reason).
+  If neither exists -> `401 unauthenticated`.
+- Why the unsigned header may be trusted here: with the service locked as in 3.4, a request can reach the container only through IAP, and S7 states that the load balancer strips client-supplied `x-goog-authenticated-*` headers
+  (the page words this only for the load balancer path; wording for IAP directly on Cloud Run was not found, see risk 2). Google's own guidance (S7) is stronger: "your app must validate every request by checking the x-goog-iap-jwt-assertion" and "you shouldn't rely on [the email headers] as a security mechanism".
+  S8 warns that an attacker who bypasses the proxy "can forge the unsigned identity headers".
+- Should the signed JWT be verified, and at what cost (recommendation, decision D-10):
+  - Verification needs ES256 signature checking (S8: `alg` ES256, key from `https://www.gstatic.com/iap/verify/public_key-jwk`, issuer `https://cloud.google.com/iap`, audience `/projects/PROJECT_NUMBER/locations/REGION/services/SERVICE_NAME`, `exp` with 30 s skew allowed).
+    The standard library has no ECDSA. Options: (a) one new pinned dependency (`cryptography`, a compiled wheel, about 40 new lines plus a cached HTTPS key fetch from gstatic; image grows by an amount not measured; D3 cost and a second outbound dependency), (b) hand-written P-256 verification (rejected: custom cryptography).
+  - Recommendation: do not verify in the MVP. The control that matters is the lock-down (3.4), checked at rollout; the blast radius of a broken lock-down is bounded by the service-wide limits and the workspace limit, and the group is small and trusted. Cheap defence in depth without a dependency: when both headers are present, require the JWT payload email to equal the header email and `iss`, `aud` and `exp` to match (unsigned checks catch misconfiguration, not forgery); log a `identity_mismatch` record and answer 401 on mismatch.
+  - This deviates from Google's "must" wording and is therefore an explicit human decision (D-10). If the human chooses verification, it becomes optional increment H7 (about 40 lines plus one dependency and tests with a locally generated EC key), no other section changes.
+- In local mode (hosted off) none of this applies; CLI behaviour is unchanged.
 
-### 4.2 Reload semantics (design contract, covered by tests)
+## 4. User management (replaces revision-1 section 4)
 
-- Load at startup. Missing, unreadable or invalid file at startup -> hosted mode fails closed: every route except `/health`
-  answers `503 auth_unavailable`, `/health` reports `degraded`. No fallback to "allow all", ever.
-- After startup the file is checked at most every `users_reload_s` (default 30) on the next request (no background thread: D3).
-  A successful parse replaces the list atomically (swap one reference under a lock).
-- A failed reload (partial write, invalid JSON, schema error) keeps the last good list and traces `users_reload_failed`; the admin
-  sees it in Cloud Logging. A bad edit therefore never locks everyone out and never opens access.
-- Removal or `enabled: false` takes effect on the first request after the next reload: the old token gets 401, and that user's
-  sessions are dropped (owner no longer valid). Addition takes effect on the first request after the reload.
-- Worst-case effective delay: reload interval (30 s) plus the platform's own refresh of the mounted file (not documented in the
-  page fetched, unverified).
-- Increasing a limit or changing the live-play policy is not part of this mechanism (section 9 and 6).
+There is none in the app. The enable-list is the IAP access list (3.3), edited by the admin in the console or with gcloud. The app holds no user list, no token, no secret for users, no reload code.
+Removing a user ends their access at IAP; the app also ends nothing by itself: a removed user's open sessions become unreachable (their email can no longer arrive) and expire by TTL.
 
-### 4.3 Alternatives considered
-
-| Option | Redeploy needed | Cost and complexity | Verdict |
-|---|---|---|---|
-| Secret volume, `latest`, app polls (above) | No | One secret, free allowance (section 10); about 60 lines of loader | Recommended |
-| Secret as env var | New revision per change (sessions lost) | Same secret; no reload code | Fallback if volume mounts are a problem; changes need `gcloud run services update`, about seconds, loses in-RAM sessions |
-| Cloud Storage object read by the app | No | New bucket, IAM, client library dependency, stale-read and caching handling | Rejected: more moving parts than a secret volume (D3) |
-| Firestore or other DB | No | Managed database, new dependency, contradicts the stateless decision | Rejected |
-| Baked into the image | Rebuild and push | Zero runtime code | Rejected: ties onboarding to a deploy and puts hashes in the image |
-
-## 5. Server-issued sessions bound to the user (item 3)
+## 5. Server-issued sessions bound to the user (A20 item 4)
 
 ### 5.1 Today's behaviour (reason for the change)
-
-`session_id` is chosen by the caller and is the only key into `Service.sessions` (`api.py:92-106`, `chat` at `api.py:117-137`);
-`/session/end` drops any id (`api.py:166-174`); the table has a global cap of 50 with least-recently-used eviction (`api.py:36,102`).
-Anyone able to call the API who knows or guesses an id continues, ends or evicts someone else's conversation, and the model can quote
-that session's history back. (A18 proposal, section 2.)
+`session_id` is chosen by the caller and is the only key into `Service.sessions` (`api.py:92-106`, `chat` at `api.py:117-137`); `/session/end` drops any id (`api.py:166-174`); the table has a global cap of 50 with least-recently-used eviction (`api.py:36,102`). Anyone who knows or guesses an id continues, ends or evicts someone else's conversation.
 
 ### 5.2 Hosted behaviour
-
-- `POST /session` (new, authenticated, no body) creates a `Session` whose id is `secrets.token_urlsafe(16)` (128 bits) and whose
-  new field `owner` is the authenticated user id. Response `201 {"session_id": "...", "notice": "<section 7 text>"}`.
-- `POST /chat` requires `session_id`. A client-chosen id is never created implicitly in hosted mode. Lookup is
-  `sessions.get(sid)`; if the session is missing, expired, evicted or `session.owner != user.id`, the response is
-  `404 {"error":{"code":"session_not_found","message":"no such session; start one with POST /session"}}`.
-- `POST /session/end` follows the same rule: own session -> `200 {"ended": true}`; unknown or foreign -> the same 404.
-- Why 404, not 403: a 403 would confirm that the id exists and belongs to someone else. Using one response for "does not exist",
-  "expired" and "not yours" leaks nothing, and with 128-bit ids probing is infeasible anyway. The message and timing path are
-  identical (the owner check happens in the same lookup, before any agent work).
-- `GET/DELETE /memory`: authenticated; with `memory_backend: none` they touch no shared data (A18), so no cross-user effect exists.
-- `trace_id` still embeds the session id (`q-<sid>-<n>`, `agent.py:67`); it is returned only to the owner, so it is not a leak. Traces gain a `user` field (section 7.3).
-- Session caps: at most 3 open sessions per user (creating a fourth ends that user's least recently used one); global cap stays 50.
-  With at most 15 users that is 45 sessions, below the global cap, so no user can evict another's session. If the global cap is
-  still reached (config changed), the new `POST /session` gets `503 busy`, it never evicts someone else's session.
-- Idle expiry: unchanged `session_ttl_s` (3600 s); in-RAM only, lost on idle or restart, which clients handle by the 404 above.
-- Local and CLI behaviour (client-chosen ids, no auth) is unchanged when `hosted` is off.
+- `POST /session` (authenticated by IAP, no body) creates a `Session` with id `secrets.token_urlsafe(16)` (128 bits) and new field `owner` = the caller's email. Response `201 {"session_id": "...", "notice": "<HOSTED_NOTICE>"}`.
+- `POST /chat` requires `session_id`; a client-chosen id is never created implicitly in hosted mode. If the session is missing, expired, evicted or `session.owner != email`, the response is `404 {"error":{"code":"session_not_found","message":"no such session; start one with POST /session"}}`. `POST /session/end` follows the same rule: own session -> `200 {"ended": true}`; unknown or foreign -> the same 404.
+- Why 404, not 403: one response for "does not exist", "expired" and "not yours" leaks nothing; the owner check happens in the same lookup before any agent work, so body and timing path are identical.
+- `GET/DELETE /memory` touch no shared data with `memory_backend: none`.
+- `trace_id` embeds the session id (`q-<sid>-<n>`, `agent.py:67`) and is returned only to the owner. Traces gain a `user` field holding the email.
+- Table cap: the global cap of 50 stays; when full, `POST /session` gets `503 busy` and never evicts another user's session. There are no per-user quotas (A20); the 30 per minute service limit also applies to `POST /session`, which bounds how fast one user can fill the table. Accepted for a small trusted group.
+- Idle expiry unchanged (`session_ttl_s` 3600 s); in RAM only, lost on idle or restart; clients handle it through the 404.
+- Local and CLI behaviour (client-chosen ids) is unchanged when `hosted` is off.
 
 ### 5.3 Single-lock consequence
+The service serializes every agent call (`api.py:54,129`). "One question at a time" (A20) is exactly this: a second request while one runs gets `429 busy` with `Retry-After: 5` (non-blocking lock acquire in hosted mode) instead of waiting up to `question_timeout_s` (60 s).
 
-The service serializes every agent call (`api.py:54,129`). With a group, one slow question delays others by up to
-`question_timeout_s` (60 s). Mitigation within this design: one in-flight question per user (a second concurrent request from the
-same user gets 429 `busy`), and rate limits (section 6). A per-user agent or removing the global lock is out of scope.
+### 5.4 Cross-site requests
+IAP authenticates with a browser cookie, so another website could try to make a signed-in user's browser post to the service. Whether IAP cookies are `SameSite` is not in the pages read (unverified). Cheap stdlib defence in hosted mode: every `POST` must be `Content-Type: application/json` and carry `X-PSA-Client: web`; a cross-site page cannot send that custom header without a CORS preflight, and the service sends no CORS headers. Violations -> `400 bad_request`, no model call.
 
-## 6. Rate and cost limits (item 4)
+## 6. Limits (A20 item 5, 6): service-wide only
 
-All counters are in process RAM (a small `Limiter` object, thread-safe), which is viable because max instances is 1.
-
-### 6.1 Limits and defaults (config, changeable only by redeploy; values are proposals for the human to confirm, D-4)
+All counters are in process RAM (a small `Limiter` object, thread-safe, injectable clock), viable because max instances is 1.
 
 | Limit | Default | On exceed |
 |---|---|---|
-| Per user: requests per minute (sliding window, `/chat` only) | 10 | 429 `rate_limited`, `Retry-After` seconds until the oldest request leaves the window |
-| Per user: one in-flight question | 1 | 429 `busy`, `Retry-After: 5` |
-| Per user: daily cost (UTC day), sum of `Reply.cost_usd` | 0.25 USD (per-user override in the enable-list) | 429 `daily_budget_exceeded`, `Retry-After` seconds to the next UTC midnight; no model call |
-| Per user: per question | existing `cost_cap_usd` 0.08, token totals, 8 steps, 60 s (unchanged) | existing degrade path |
-| Global: requests per minute | 30 | 429 `service_busy` |
-| Global: daily cost (UTC day) | 2.00 USD | 503 `service_budget_exceeded`, `Retry-After` to midnight |
-| Global: failed authentications per minute | 20 | 429 (section 3.3) |
+| Questions per minute, whole service (sliding window over `POST /chat` and `POST /session`) | 30 | 429 `rate_limited`, `Retry-After` until the oldest request leaves the window |
+| One question at a time, whole service | 1 | 429 `busy`, `Retry-After: 5` |
+| Cost per UTC day, whole service, sum of `Reply.cost_usd` | 2.00 USD | 503 `service_budget_exceeded`, `Retry-After` seconds to the next UTC midnight; no model call |
+| Per question (unchanged) | `cost_cap_usd` 0.08, token totals, 8 steps, 60 s | existing degrade path |
 | Message size | 4000 chars (existing) | 400 |
 
-Admission rule for the daily budgets: a question is admitted while `used < budget`; the answer's actual cost is then added
-(`Reply.cost_usd`, `agent.py:43`). The overshoot is at most one question, bounded by the 0.08 USD per-question cap. Refusals,
-redirects and canned replies cost 0 and count only toward the request-rate limit. Every limit hit is traced as a `limit` record
-(user id, limit name) and returned as the structured error above, never a stack trace.
+Admission rule: a question is admitted while `used < 2.00`; the answer's actual cost is then added (`Reply.cost_usd`, `agent.py:43`), so overshoot is at most one question, bounded by 0.08 USD. Refusals, redirects and canned replies cost 0. Every limit hit is traced as a `limit` record (email, limit name) and returned as the structured error, never a stack trace. A typical question costs about 0.01 USD (EVAL_REPORT run 7: 54 asks, 0.5389 USD; project data, not a price), so the daily ceiling is about 200 typical questions.
 
-The proposed defaults give: a typical question costs about 0.01 USD (EVAL_REPORT run 7: 54 asks, 0.5389 USD; project data, not a
-price), so 0.25 USD is about 25 typical or 3 worst-case questions per user per day; 2.00 USD is the whole group's ceiling per day.
+Counter resets (accepted, A20 item 6): counters live in RAM, so they reset when the instance restarts: scale to zero after idle (the idle period was not retrieved), a new revision (including the live-play switch, section 9), a crash, or a platform move. After a reset the daily budget is again 2.00 USD, so the "daily" budget means "per instance lifetime within a UTC day". These are soft limits against mistakes and runaway scripts, not a financial guarantee. The hard ceiling is the Anthropic workspace spend limit the human already set in the Console (section 8.2). Strengthening options (cold-start seeding, `min-instances=1`) are not adopted; `min-instances=1` has a fixed idle charge and is out of scope under the cost rule (section 10.3).
 
-### 6.2 What "in memory, max instances 1" means
-
-- Correct while exactly one instance runs, which the service enforces with `--max-instances=1`.
-- Counters reset whenever the instance restarts: a scale-to-zero after idle, a deploy, a crash or a platform move. The idle period is
-  platform-controlled and was not retrieved (unverified). After a reset every user's daily and per-minute counters start at zero.
-- Consequence: the "daily" budgets are really "per instance lifetime, within a UTC day". A holder of a valid token who can keep the
-  instance cycling (it only goes idle when nobody sends requests, so this needs waiting, not attacking) could in the worst case spend
-  the daily budgets once per instance lifetime. The per-user and global daily budgets are therefore soft protections against
-  mistakes and runaway scripts, not a financial guarantee.
-- The hard ceiling is the Anthropic workspace monthly spend limit (DEPLOY_CLOUD_PLAN section 9, layer 1), set by the human in the
-  console, plus the platform budget alert. The design must not claim more than that.
-- Optional strengthening, each a human choice (D-5): (a) `--min-instances=1` so the instance never idles (cost not retrieved:
-  unverified, previously recalled as roughly 15 to 25 USD per month, do not rely on it); (b) at cold start, seed every user's used
-  budget with a fraction (for example 50 percent) so resets cannot hand out a full budget again; costs one config value and a test,
-  makes the first requests after idle more restrictive; (c) persist counters in a managed store (rejected here: breaks the
-  stateless decision, adds a dependency).
-- Restart also drops all sessions (section 5.2), so a daily budget lost to a reset never affects an open conversation.
-
-## 7. Notice, traces and retention (item 5)
+## 7. Notice, traces and retention (A20 items 9, 13)
 
 ### 7.1 Exact notice wording (one line)
+> Notice: your questions and the assistant's answers, together with your Google account email, are logged for 30 days for operation and cost control, then deleted. Do not enter personal data or details of a live real-money hand. Nothing is saved between sessions.
 
-> Notice: your questions and the assistant's answers are logged for 30 days for operation and cost control, then deleted. Do not enter personal data or details of a live real-money hand. Nothing is saved between sessions.
-
-Exact string constant `HOSTED_NOTICE` in code (one place, tested for equality). It is plain text, no digits other than "30" (it is
-not part of any answer, so the output gate and D2 do not apply to it).
+Exact string constant `HOSTED_NOTICE` in code (one place, tested for equality). It is plain text and not part of any answer, so the output gate and D2 do not apply to it.
 
 ### 7.2 Where it appears
-
-1. `POST /session` response field `notice` (every new session, the session start).
-2. The first `POST /chat` response of each session carries the same `notice` field (clients that skip the session call or drop its
-   body still show it once per session). Later turns omit it.
-3. API documentation: a "Hosted API" section in `README.md` (and `docs/DEPLOY_LOCAL.md` pointer) that states the same sentence at
-   the top of the endpoint list, plus the retention rule and that the admin can read traces.
-4. Not inside `reply` text: the notice is a separate JSON field so it never passes through the gate, never alters answer format
-   (loop-plugin:answer-format) and cannot change eval results. Open decision D-6 asks whether the human also wants it prepended to the first reply text for clients that print only `reply`.
-5. The CLI is local-only and not changed.
+1. Web page: fixed at the top of the page for the whole session (always visible, sticky), rendered with `textContent`.
+2. API: separate `notice` field in the `POST /session` response, i.e. whenever a session starts. Later turns omit it.
+3. `README.md`: the "Hosted API" section states the same sentence at the top of the endpoint list, plus the retention rule and that the admin can read traces.
+4. Never inside `reply` text (it never passes through the gate and cannot change eval results).
+5. The CLI is local-only and unchanged.
 
 ### 7.3 What is logged and who can read it
+Per question (existing `trace.py`): question text, tool names and arguments, 200-character result summaries, draft answer up to 4000 characters, tokens, cost, latency, session id, plus the new `user` field with the account email on every record. The API key and any `sk-ant-` token are redacted (`trace.py:14-24`). Request log lines carry no header values (`api.py:194`), enforced by a test, so the email is in traces only and in whatever Google's own request logs and audit logs hold (not retrieved: unverified; the notice therefore says "logs"). Readers: the admin, through Cloud Logging IAM. Each question and its tool context also go to the Anthropic API; Anthropic's retention terms apply and are not restated (confirm on decision day).
 
-Per question (existing `trace.py`): question text, tool names and arguments, 200-character result summaries, draft answer up to
-4000 characters, tokens, cost, latency, session id, plus the new `user` id on every record. The API key and any `sk-ant-` token are
-redacted (`trace.py:14-24`); the bearer token is never passed to the tracer and the request log line carries no headers
-(`api.py:194`), enforced by a test. Platform request logs written by Cloud Run may contain client IPs (not traces; platform behaviour not
-retrieved: unverified). Readers: the admin, through Cloud Logging IAM. Each question and its tool context also go to the Anthropic API;
-Anthropic's retention terms apply and are not restated here (confirm on decision day).
-
-### 7.4 Cloud Logging retention configuration (paper only)
-
-Goal: exactly one copy of the service's stdout records, kept 30 days, nothing longer.
-1. Create a log bucket `psa-traces` (region of the service) with retention 30 days.
-2. Create a sink to that bucket with filter `resource.type="cloud_run_revision" AND resource.labels.service_name="poker-assistant" AND jsonPayload.type:*` (the JSON trace lines), and an exclusion on the `_Default` sink for the same filter, so trace lines are stored once.
-3. Set the `_Default` bucket retention explicitly to 30 days as well (platform request logs and anything else).
-4. Verify with `gcloud logging buckets describe` that `retentionDays` is 30 for both buckets before the first real question.
-Source 3 (search result summary of the Cloud Logging docs, retrieved 2026-12-08) states that the `_Default` bucket and user-defined
-buckets have configurable retention, that `_Required` is fixed at 400 days, and that logs kept beyond the default period incur a
-retention charge. Whether the default is 30 days was stated in the same summary; set it explicitly anyway. Exact gcloud flags are
-not verified (`--help` on decision day). Per-entry deletion on a user's request is not guaranteed by this design (not verified that
-Cloud Logging supports it); the user-facing promise is retention-based only, as the notice says.
+### 7.4 Cloud Logging retention (simplified in revision 2)
+Verified facts (S9, S10, retrieved 2026-12-08): the `_Default` bucket in a project has a default retention of 30 days and is configurable from 1 to 3650 days; user-defined buckets also default to 30 days; `_Required` is fixed at 400 days. Logs retained for the default period "don't incur a retention cost"; ingestion is charged beyond a free allotment (S11, section 10).
+Cloud Run writes container stdout to Cloud Logging, which the `_Default` sink stores in the `_Default` bucket. So the 30-day rule needs no custom bucket, sink or exclusion (all dropped; fewer parts, no cost). Steps (paper):
+1. Before the first real question run `gcloud logging buckets describe _Default --location=global` and confirm `retentionDays: 30` (S10 shows this command shape).
+2. To make the choice explicit and drift-proof, set it: `gcloud logging buckets update _Default --location=global --retention-days=30` (S9 gives this command with another value; retention changes apply going forward, not retroactively).
+Consequence: the 30 days apply to everything in `_Default` (all project logs). Per-entry deletion on request is not provided; the promise to users is retention-based only, as the notice says.
 
 ### 7.5 Trace sink and RAM
+`trace_sink: stdout` prints one JSON line per record. `Tracer.records` (`trace.py:36-55`) appends every record to an in-process list that is never trimmed; on a long-lived hosted instance it grows. Increment H0 bounds it (for example `deque(maxlen=200)`; tests that read `tracer.records` use small runs) or disables it when the sink is `stdout`.
 
-`trace_sink: stdout` (A18, ADR-23) prints one JSON line per record. Found while reading `trace.py:36-55`: `Tracer.records` appends every
-record to an in-process list that is never trimmed. On a long-lived hosted instance that list grows with the log volume (RAM on Cloud
-Run). Increment H0 must make the list bounded (for example a `deque(maxlen=200)`, tests that read `tracer.records` use small runs)
-or disabled when the sink is `stdout`.
+## 8. Secrets and the Anthropic workspace (D4, D9, A20 item 7)
 
-## 8. Secrets (D4, D9)
+### 8.1 Secrets
+- `ANTHROPIC_API_KEY`: Secret Manager, injected as an env var at instance start with a pinned version (S12), runtime service account with `secretmanager.secretAccessor` on that one secret. Never in the repo, image, build args, logs or traces; the pre-push secret scan is unchanged. Rotation: add a version, new revision, revoke the old key.
+- No user secrets exist (IAP). The OAuth client secret belongs to IAP settings (3.2 step 5).
 
-- `ANTHROPIC_API_KEY`: Secret Manager, injected as an env var at instance start (pin a version: source 2 recommends pinning for env vars), runtime
-  service account with `secretmanager.secretAccessor` on that secret only. Rotation: add version, new revision, revoke the old key.
-- `psa-users`: second secret, mounted as a volume (section 4); the runtime service account gets accessor on it as well.
-- User tokens exist only on the user's side and, once, on the admin's terminal; the service holds hashes only.
-- No key or token in the image, build args, logs or traces; the pre-push secret scan is unchanged.
+### 8.2 Shared workspace (the human's choice for the current small-group phase, revisit when scaling)
+The hosted service uses the same Anthropic workspace and key as the live eval, under the spend limit already set in the Console. Consequences, stated so the human accepts them knowingly:
+1. One spend limit covers both: heavy hosted use can exhaust it and block an eval run (and an eval run can block the hosted service).
+2. Spend is not separated on the Anthropic bill; hosted and eval costs cannot be told apart there. Separation is only possible from the app's own traces and the eval ledger.
+3. The eval's code-level 5.00 USD cap (`data/eval_spend.jsonl`, D10) counts eval runs only; hosted spend is invisible to it, so the cumulative eval cap does not protect the shared workspace limit.
+4. Rotating or revoking the key (for example after a leak) stops both.
+Revisit trigger: more than the current small group, or any hosted spend that approaches the workspace limit. Then create a separate workspace and key for hosting (one config change, no code).
 
-## 9. Live play policy in hosted mode (D1)
+## 9. Live play policy in hosted mode (D1; A20 item 12 confirmed)
+Hosted default is `warn` (code default, ADR-21): the question is answered and the fixed study-advisor warning is appended. The admin switches to `refuse` (canned refusal, no model call, cheaper) by setting the non-secret env var `PSA_LIVE_PLAY_POLICY=refuse`, for example `gcloud run services update <service> --update-env-vars PSA_LIVE_PLAY_POLICY=refuse` (flag spelling to be verified on the day). This creates a new revision from the same image: no rebuild. The instance restarts, in-RAM sessions end (clients see 404 and start a new session) and the counters reset. Needed because the policy is read once when the agent is built (`agent.py:60,169`; `config.py:142`). It is a per-deployment setting. The eval harness always forces `refuse`.
 
-Hosted default is `warn` (code default, ADR-21): the question is answered and the fixed study-advisor warning is appended; the
-responsible-gambling note stays. The admin switches a deployment to `refuse` (canned refusal, no model call, cheaper) by setting
-the non-secret env var `PSA_LIVE_PLAY_POLICY=refuse` on the service: `gcloud run services update <service> --update-env-vars PSA_LIVE_PLAY_POLICY=refuse`
-(flag spelling to be verified on decision day). This creates a new revision with the same image: no rebuild or image push, but it
-is a revision change, so the instance restarts, in-RAM sessions end (clients see 404 and start a new session) and the in-memory
-counters reset. It is needed because the policy is read once when the agent is built (`agent.py:60,169`; `config.py:142`). Switching
-without a revision change (reading the policy from the `psa-users` file on reload) is possible but needs the system prompt and agent
-to become reloadable; not recommended for this iteration (D3) and listed as D-7. The policy is a per-deployment setting, not per user.
-The eval harness always forces `refuse`, so the deployed value never changes eval results.
+## 10. Cost estimate and price sources (D2: every figure below was read on the official page)
 
-## 10. Cost estimate and price sources
+Retrieval note: the WebFetch summarizer returned only the page title for the Cloud Run and IAP pricing pages in cycle 31 and again at the start of this cycle. The official pages were then downloaded directly (HTTP GET of the same official URLs, HTML converted to text locally) on 2026-12-08, and the figures below were read from that text. All pages were readable; none is unreadable.
 
-Source list (all retrieved 2026-12-08 by me this cycle). Important limitation: the WebFetch tool returned only the page title and a
-"content truncated" marker for the Cloud Run, Secret Manager, Cloud Logging and Artifact Registry pricing pages, so no figure comes
-from a direct page read. Figures marked "search" come from the summary returned by WebSearch for queries about those pages and are
-second-hand; they must be re-checked on the pricing pages on decision day. Figures I could not retrieve are marked unverified.
-
-| # | Source URL | Retrieved | How |
+### 10.1 Sources
+| # | Source URL | Retrieved | Used for |
 |---|---|---|---|
-| 1 | https://docs.cloud.google.com/run/docs/authenticating/overview | 2026-12-08 | WebFetch (page read) |
-| 2 | https://docs.cloud.google.com/run/docs/configuring/services/secrets | 2026-12-08 | WebFetch (page read) |
-| 3 | https://cloud.google.com/stackdriver/pricing and https://docs.cloud.google.com/logging/docs/routing/overview | 2026-12-08 | WebSearch summary (pricing page fetch truncated; routing page fetched but gave no retention values) |
-| 4 | https://cloud.google.com/run/pricing | 2026-12-08 | WebSearch summary (page fetch truncated) |
-| 5 | https://cloud.google.com/secret-manager/pricing | 2026-12-08 | WebSearch summary (page fetch truncated) |
-| 6 | https://cloud.google.com/artifact-registry/pricing | 2026-12-08 | WebSearch summary (page fetch truncated) |
+| S1 | https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run (page "Last updated 2026-12-03 UTC") | 2026-12-08 | Enabling IAP directly, org modes, OAuth client, access list, invoker, limitations |
+| S2 | https://docs.cloud.google.com/run/docs/release-notes | 2026-12-08 | "March 13, 2026: Configuring Identity-Aware Proxy (IAP) directly on Cloud Run ... is now GA" (the IAP release-notes page as fetched showed only the April 7, 2025 Preview entry; the Cloud Run notes are the GA evidence) |
+| S3 | https://cloud.google.com/iap/pricing | 2026-12-08 | IAP charges |
+| S4 | https://cloud.google.com/run/pricing | 2026-12-08 | Cloud Run prices |
+| S5 | https://docs.cloud.google.com/iap/docs/custom-oauth-configuration | 2026-12-08 | When a custom OAuth client is required |
+| S6 | https://docs.cloud.google.com/iap/docs/enabling-cloud-run | 2026-12-08 | Direct is recommended and avoids load balancer costs; principals; X-Serverless-Authorization |
+| S7 | https://docs.cloud.google.com/iap/docs/identity-howto | 2026-12-08 | Identity headers |
+| S8 | https://docs.cloud.google.com/iap/docs/signed-headers-howto | 2026-12-08 | JWT verification details |
+| S9 | https://docs.cloud.google.com/logging/docs/buckets | 2026-12-08 | Retention default and update command |
+| S10 | https://docs.cloud.google.com/logging/quotas (section "Logs retention periods") | 2026-12-08 | Retention table (`_Default` 30 days, configurable) |
+| S11 | https://cloud.google.com/logging/pricing (page titled Google Cloud Observability pricing; https://cloud.google.com/stackdriver/pricing returns the same content) | 2026-12-08 | Logging prices |
+| S12 | https://docs.cloud.google.com/run/docs/configuring/services/secrets | 2026-12-08 | Secrets as env var are resolved at instance start; pin versions |
+| S13 | https://cloud.google.com/secret-manager/pricing | 2026-12-08 | Secret Manager prices |
+| S14 | https://cloud.google.com/artifact-registry/pricing | 2026-12-08 | Artifact Registry prices |
 
-| Line | Figure | Source and status |
-|---|---|---|
-| Cloud Run request-based free tier per month (Tier 1 region) | 180,000 vCPU-seconds, 360,000 GiB-seconds, 2 million requests | Source 4, search; the free tier is applied as a spending discount at us-central1 Tier 1 prices (same summary) |
-| Cloud Run requests beyond free tier | 0.40 USD per million | Source 4, search snippet; applicability to request-based billing not confirmed |
-| Cloud Run CPU and memory unit prices beyond the free tier | unverified - not retrieved (snippets mixed instance-based and request-based labels) | Source 4 |
-| Cloud Run warm instance (`min-instances=1`) monthly cost | unverified - not retrieved | none |
-| Secret Manager | free: 6 active secret versions and 10,000 access operations per month; beyond: about 0.06 USD per active version per month and 0.03 USD per 10,000 accesses | Source 5, search (summary notes localized pages differ in structure) |
-| Cloud Logging | 0.50 USD per GiB ingested; "First 50 GiB/project/month" appears in the results but the summary says it may apply only to a network-telemetry row, so whether 50 GiB is a general free allowance is unverified; retention beyond the default 0.01 USD per GiB per month; `_Required` 400 days, no storage charge | Source 3, search |
-| Artifact Registry | free to 0.5 GB per month, then 0.10 USD per GB per month | Source 6, search |
-| Anthropic model cost per question | about 0.01 USD typical, 0.08 USD hard cap | Project data (EVAL_REPORT run 7, `config/default.yaml`), not a price list; Anthropic list prices not quoted, unverified - not retrieved |
+### 10.2 Verified prices
+| Product | Verified figure (USD) | Source | Fixed monthly charge? |
+|---|---|---|---|
+| IAP | "Identity-Aware Proxy includes a number of features that can be used to protect access to Google Cloud-hosted resources ... at no charge. Networking and compute charges apply for required load balancing." Paid (Chrome Enterprise Premium): proxying non-Google Cloud resources, customizing IAP, device attributes, custom access levels. Direct IAP on Cloud Run needs no load balancer (S6: "avoids additional load balancer costs") | S3, S6 | No. See risk 4 on "customizing IAP" |
+| Cloud Run, request-based billing, Tier 1 (us-central1 listed first) | CPU active 0.000024 per vCPU-second; memory active 0.0000025 per GiB-second; requests 0.40 per million. Free tier (us-central1 pricing, per billing account per month): 180,000 vCPU-seconds, 360,000 GiB-seconds, 2 million requests, applied as a spending discount at Tier 1 prices. Instances not set as minimum are not charged while idle. "Requests denied by IAM policy are not billed" | S4 | No at min instances 0 |
+| Cloud Run idle rate for minimum instances | 0.0000025 per vCPU-second and 0.0000025 per GiB-second while idle. For illustration only (arithmetic on these rates, 1 vCPU and 0.5 GiB kept warm for a 30-day month, 2,592,000 s): about 9.72 USD per month | S4 | YES, fixed in effect: out of scope (10.3) |
+| Cloud Run networking | 1 GiB free outbound data transfer within North America per month; beyond that "Google Cloud networking pricing" (not read: responses here are small text) | S4 | No |
+| Cloud Run Ambient networking sidecar | 10 USD per month per sidecar (billed per container instance lifetime, none when scaled to zero); not used | S4 | Not used |
+| Secret Manager | Active versions: first 6 free, then 0.000082192 per hour per version (about 0.06 per month); access operations: first 10,000 per month free, then 0.03 per 10,000; management operations free; destroyed versions free; rotation notifications 3 free then 0.05 | S13 | No |
+| Cloud Logging | Storage 0.50 per GiB, first 50 GiB per project per month free, "includes up to 30 days of storage in log buckets"; retention 0.01 per GiB per month only for logs retained more than 30 days; `_Required` bucket has no storage charge; Log Router no charge | S11 | No |
+| Artifact Registry | Storage: first 0.5 GiB-month free, then 0.000136986 per GiB-hour (about 0.10 per GiB-month); data transfer within the same location free | S14 | No (usage-based) |
+| Anthropic API | not a Google price; about 0.01 per question typical, 0.08 hard cap per question | project data (EVAL_REPORT run 7, `config/default.yaml`) | No |
 
-Estimate for 3,000 questions per month (high end of the group case), computed from the cited free tiers:
+Not read and not needed by this design: Cloud Monitoring and uptime-check pricing (the design adds no uptime check: an IAP-protected `/health` cannot be probed from outside without a Google login, so the revision-1 uptime check is dropped), Cloud Billing budget alert pricing (the doc page was not read: unverified; budget alerts are recommended but their cost is stated as unverified).
 
-- Cloud Run compute: at an assumed 10 s of one vCPU per question, 30,000 vCPU-seconds and, at 0.5 GiB, 15,000 GiB-seconds (assumption, not
-  measured), against free 180,000 and 360,000; requests 3,000 against 2 million. Inside the free tier, so about 0 USD on Cloud Run compute and
-  requests if the search summary is right. Charges beyond the free tier cannot be computed: unit prices unverified.
-- Secret Manager: 2 secrets, at most 5 live versions each is above the free 6 versions in total, so keep total active versions at 6 or fewer; accesses
-  (volume reads and instance starts) are far below 10,000 per month; about 0 USD.
-- Artifact Registry: image about 330 MB (DEPLOY_CLOUD_PLAN section 12), below the 0.5 GB free amount; about 0 USD. Two kept tags may exceed it, then about 0.10 USD per GB per month.
-- Cloud Logging: at an assumed upper bound of 20 KB of trace per question, 3,000 questions is about 0.06 GiB per month, far below any ingestion allowance
-  mentioned; even at 0.50 USD per GiB that is about 0.03 USD. Retention at the default period adds nothing; 30 days is that period (source 3).
-- Anthropic API (dominant): 3,000 x 0.01 USD is about 30 USD per month typical; 300 questions about 3 USD; the limits cap it: global daily 2.00 USD
-  (up to about 60 USD in a 30-day month if reached every day, and reset-prone, section 6.2) and the Anthropic workspace limit set by the human
-  (suggest 20 to 30 USD to start) is the hard ceiling.
-- Total: hosting about 0 to 1 USD per month, API about 3 to 30 USD, hard-capped by the workspace limit. The numbers that affect the total
-  (Cloud Run unit prices, whether the 50 GiB logging allowance is general) are unverified; none of them can raise the bill by more than a few
-  USD at this volume, but re-check before the human relies on "about 0".
+### 10.3 Fixed monthly charges, flagged, all out of scope under the cost rule
+- External load balancer (needed only for IAP-on-load-balancer, option D): not used; S3 states load balancing charges apply.
+- `min-instances` of 1 or more: idle rate above, about 9.72 USD per month for 1 vCPU and 0.5 GiB. Not used (`--min-instances=0`).
+- Cloud Run Ambient networking sidecar (10 USD per sidecar per month while an instance runs): not used.
+- Committed use discounts (a commitment): not used.
+- Chrome Enterprise Premium features of IAP (customization, custom access levels, device attributes, proxying non-Google Cloud resources): not used. Open question whether the custom OAuth consent branding falls under "customizing IAP": the pages read show it as a standard setup step with no charge mentioned (risk 4).
+- Serverless VPC Access connector (compute charge, S4): not used.
+Anything later that adds one of these must stop and go to the human first.
 
-## 11. Proposed amendments (NOT applied; PRD and DESIGN stay approved, D7)
+### 10.4 Estimate for 3,000 questions per month (high end of the group case; computed from 10.2)
+- Cloud Run: assume 10 s of one vCPU and 0.5 GiB per question (assumption, not measured): 30,000 vCPU-seconds and 15,000 GiB-seconds against free 180,000 and 360,000; 3,000 requests against 2 million. Inside the free tier: 0 USD. Even at the service ceiling of 2.00 USD per day (about 6,000 typical questions per month) the same assumption gives 60,000 vCPU-seconds, still free. Beyond the free tier one vCPU-second costs 0.000024 and one GiB-second 0.0000025.
+- Secret Manager: 1 secret, keep 6 or fewer active versions (destroy old ones): 0 USD; accesses far below 10,000.
+- Artifact Registry: image about 328 MB (DEPLOY_CLOUD_PLAN section 12, measured as 328 MB on the Mac; the stored compressed size was not measured), below the 0.5 GiB free amount for one tag; a second tag may pass it, then about 0.10 USD per GiB-month.
+- Cloud Logging: assumed 20 KB of trace per question, 3,000 questions is about 0.06 GiB per month, inside the 50 GiB free allotment and inside the 30-day included retention: 0 USD.
+- IAP: 0 USD (S3).
+- Anthropic API (dominant, shared workspace): 3,000 x 0.01 is about 30 USD per month typical; 300 questions about 3 USD; capped per day service-wide at 2.00 USD (soft, resets possible) and hard by the workspace limit already set.
+- Total fixed monthly infrastructure cost: 0 USD. Variable Google cost at this volume: 0 USD within free tiers, assumptions stated; API 3 to 30 USD.
 
-### 11.1 PRD (needs human approval and re-sign-off)
+## 11. Hosted requirements, acceptance criteria and ADRs (single home; PRD.md and DESIGN.md only point here, D7)
 
-Carry over from the A18 proposal section 4.1 (FR-18, FR-19, FR-20, FR-21, NFR-11 wording for `memory_backend: none`), with the
-acceptance criteria renumbered because AC-37 exists:
+### 11.1 Requirements (proposed; to be signed off with the whole document)
+Memory requirements carried over from the A18 proposal section 4.1 (FR-18, FR-19, FR-20, FR-21, NFR-11 wording for `memory_backend: none`), criteria renumbered because AC-37 exists:
 - AC-18b: with `memory_backend` `none` or `file` no MCP connection is opened and no node process is started.
-- AC-38 (was proposed AC-37): with `none`, `GET /memory` -> 200 `memory: "disabled"`, `DELETE /memory` -> 200, CLI `/memory` and `/wipe` say disabled and exit 0, no unavailable notice, no memory file.
-- AC-39 (was AC-38): with `none`, a preference stated in a session applies for that session and is absent from a new one.
+- AC-38: with `none`, `GET /memory` -> 200 `memory: "disabled"`, `DELETE /memory` -> 200, CLI `/memory` and `/wipe` say disabled and exit 0, no unavailable notice, no memory file.
+- AC-39: with `none`, a preference stated in a session applies for that session and is absent from a new one.
 
-New requirements:
-- FR-40: Hosted mode (config `hosted: true`) shall require `Authorization: Bearer` on every route except `/health`; tokens map to users in an enable-list stored as SHA-256 hashes; an unknown, disabled or missing token gets an identical 401; if the list cannot be loaded at startup, access is denied (fail closed).
-- FR-41: The enable-list shall be reloadable without redeploying the service, with changes effective within the reload interval (default 30 s); a failed reload keeps the last good list.
-- FR-42: In hosted mode sessions shall be created by the server with unguessable ids and bound to the creating user; any request for a session that does not exist or belongs to another user shall return the same 404 `session_not_found`; a user may hold at most 3 sessions.
-- FR-43: In hosted mode the service shall enforce per-user request rate, per-user daily cost budget, one in-flight question per user and a global request rate and daily cost ceiling, returning structured 429 or 503 errors with `Retry-After` and making no model call when a limit is exceeded.
-- FR-44: In hosted mode each new session response and the first chat response of a session shall carry the notice in section 7.1; the API documentation shall state the same.
-- NFR-14: Hosted traces (which contain question and draft text) shall be kept at most 30 days (Cloud Logging bucket retention), shall carry the user id, and shall never contain secrets or bearer tokens.
-- Risks (section 11 of the PRD): "Hosted counters are in RAM and reset on instance restart; the Anthropic workspace limit is the hard cost ceiling".
-- AC-40: hosted mode rejects requests without a valid token with 401 and the model is not called; `/health` returns only status. (FR-40)
-- AC-41: adding, disabling and removing a user in the enable-list takes effect without restart within the reload interval; an invalid file keeps the previous list; an invalid file at startup denies all. (FR-41)
-- AC-42: user B cannot read, continue or end user A's session; B gets the same 404 as for a nonexistent id; B's per-user session cap does not evict A's sessions. (FR-42)
-- AC-43: exceeding the per-user rate, in-flight, daily budget or global limits returns the specified status, code and `Retry-After`, with zero model calls. (FR-43)
-- AC-44: `POST /session` and the first chat response contain the exact notice; the README Hosted API section contains it. (FR-44)
-- AC-45: with `trace_sink: stdout` each trace record is one valid JSON line on stdout with the `user` field, redacted, and the bearer token never appears in stdout or stderr. (NFR-14, NFR-11)
-- AC-46: the container image runs with the hosted env and `PSA_LLM=mock`, `/health` returns 200, a full authenticated session flow works, and the container is removed afterwards (human or developer local check, no push). (FR-40..44)
+Hosted requirements:
+- FR-40: Hosted mode (config `hosted: true`) shall identify the caller from the IAP identity header (or the JWT `email` claim); a request without a valid email identity shall get `401 unauthenticated` and no model call; the app shall contain no token, user-list or password code. `/health` is open and returns only status.
+- FR-41: In hosted mode sessions shall be created by the server with unguessable ids and bound to the creating email; a request for a session that does not exist or belongs to another email shall return the same 404 `session_not_found`; the table never evicts another user's session.
+- FR-42: In hosted mode the service shall enforce, service-wide, 30 questions per minute, one question at a time and 2.00 USD per UTC day, returning structured 429 or 503 errors with `Retry-After` and making no model call when a limit applies.
+- FR-43: In hosted mode the notice (7.1) shall appear fixed at the top of the web page for the whole session, in a separate `notice` field of the `POST /session` response, and in the README API section; never in answer text.
+- FR-44: In hosted mode the app shall serve a minimal web chat page at `GET /` (text box, conversation, notice, new-session button), stdlib HTML and JavaScript only, no framework, no external resource, no login code.
+- NFR-14: Hosted traces (question and draft text, user email) shall be kept at most 30 days (Cloud Logging `_Default` retention), shall carry the email, and shall never contain secrets.
+- NFR-15: The hosted deployment shall have zero fixed monthly infrastructure cost: no load balancer and no component with a fixed monthly charge (10.3).
+- Risk text for the PRD risk list (kept here): "Hosted counters are in RAM and reset on restart; the Anthropic workspace limit, shared with the live eval, is the hard cost ceiling."
 
-### 11.2 DESIGN (needs approval; ADRs continue after ADR-22)
+Acceptance criteria:
+- AC-40: hosted mode rejects a request without an IAP email identity with 401 and the model is not called; `/health` returns only status. (FR-40)
+- AC-41: user B cannot read, continue or end user A's session; B gets the same 404 body as for a nonexistent id; a full table gives 503 and evicts nothing. (FR-41)
+- AC-42: exceeding the per-minute, one-at-a-time or daily limit returns the specified status, code and `Retry-After` with zero model calls. (FR-42)
+- AC-43: `POST /session` response `notice` equals `HOSTED_NOTICE`; the served page contains it in a fixed top element; the README Hosted API section contains it; no reply text contains it. (FR-43)
+- AC-44: `GET /` returns the page with a strict CSP, no external URL, no `innerHTML` use for untrusted text; POSTs without the JSON content type and `X-PSA-Client` header get 400. (FR-44, 5.4)
+- AC-45: with `trace_sink: stdout` each trace record is one valid JSON line on stdout with the `user` field, redacted, and no `Authorization`, cookie or key value appears in stdout or stderr. (NFR-14, NFR-11)
+- AC-46: the container image runs with the hosted env and `PSA_LLM=mock`, `/health` returns 200, a full session flow works with a test identity header, and the container is removed afterwards (local check, no push). (FR-40..44)
 
-Add to 4.10 (interfaces): `POST /session`, the hosted error table (401, 404, 429, 503) and `/health` minimal body in hosted mode. Add to
-section 7 (config): `hosted` (`PSA_HOSTED`, default false), `users_file` (`PSA_USERS_FILE`), `users_reload_s` (30),
-`rate_per_min` (10), `daily_cost_usd` (0.25), `global_rate_per_min` (30), `global_daily_cost_usd` (2.00), `max_sessions_per_user` (3), plus the
-A18 keys `memory_backend: none` and `trace_sink`. Add to section 12 (cloud plan): pointer to this document.
+Deploy-time acceptance tests (human at rollout, paper now; each result recorded in TEST_PLAN):
+- AT-1 lock-down: policy has no `allUsers` or `allAuthenticatedUsers`, only the IAP service agent as invoker, `Iap Enabled: true`.
+- AT-2 anonymous: an anonymous request to the `run.app` URL gets no application content.
+- AT-3 access list: a Google account not on the list is refused; after the admin adds it, it works with no redeploy; after removal it is refused again; record the delay.
+- AT-4 identity: a listed user's session works and the trace `user` equals their email (confirms the header is delivered with direct IAP, risk 2).
+- AT-5 retention: `retentionDays` of `_Default` is 30; the notice is visible at the top of the page.
+- AT-6 limits and cost: one real question, compare cost line, Cloud Logging record and Anthropic usage; billing page shows no fixed-charge line.
 
-- ADR-23 (carried over from A18): persistent memory is a deployment setting; hosted runs with `none`, local default stays `mcp`. Status: approved by A19 in principle, final with sign-off.
-- ADR-24: Hosted authentication is an app-level enable-list of hashed per-user bearer tokens, not Cloud Run IAM invoker (section 3). Options: IAM invoker; app tokens; IAP or ID-token verification in app. Decision: app tokens. Consequences: a trusted user id for ownership and limits; the service URL is public and requires org policy to allow unauthenticated invocation; one small module; tokens must be issued and delivered out of band.
-- ADR-25: The enable-list is a Secret Manager secret mounted as a volume and polled by the app every 30 s (section 4); fail closed at start, fail static on a bad reload. Options: env var, GCS object, database, baked in. Consequence: add and remove without redeploy at near-zero cost; delay depends on the platform file refresh (to be measured).
-- ADR-26: Server-issued 128-bit session ids with owner binding; 404 for missing and foreign alike; per-user session cap (section 5). Options: client ids with prefix; 403; per-user services. Consequence: removes the capability-token weakness of client-chosen ids in hosted mode; legacy behaviour kept when `hosted` is off.
-- ADR-27: In-memory per-user and global limiters, valid because max instances is 1; reset on restart is accepted and the Anthropic workspace limit is the hard cap (section 6). Options: stateless only; managed counter store; min-instances 1; cold-start seeding.
-- ADR-28: Trace retention is 30 days via Cloud Logging bucket retention; question text kept (human A19); one-line notice at session start and in API docs (section 7). Options: drop question text; shorter retention.
-- ADR-29: Hosted live-play policy is the existing env var, switched by a new revision (section 9). Options: reloadable policy; per-user policy.
+### 11.2 Amendments to PRD and DESIGN
+Not applied. PRD.md and DESIGN.md get one pointer line each, "Hosted deployment: see docs/DESIGN_HOSTED.md (proposed, pending H-D7)", and nothing else; this file is the only home of hosted FR, NFR, AC and ADR text. Config keys the build adds (listed here, not in DESIGN.md): `hosted` (`PSA_HOSTED`, default false), `rate_per_min` (30), `global_daily_cost_usd` (2.00), plus the A18 keys `memory_backend: none` and `trace_sink`, and `iap_cross_check` (default true).
 
-## 12. Code scope and risk per increment (estimates; nothing written)
+### 11.3 ADRs (numbers continue after ADR-22)
+- ADR-23 (carried from A18): persistent memory is a deployment setting; hosted runs with `none`, local default stays `mcp`. Status: accepted by A19, final with sign-off.
+- ADR-24: Hosted authentication is IAP enabled directly on the Cloud Run service. Status: proposed. Supersedes the revision-1 ADR-24 (app-level hashed tokens), superseded by A20. Options: IAM invoker only; app tokens; IAP via load balancer (fixed cost, rejected); IAP direct (chosen). Consequences: Google sign-in, no auth code; the access list lives outside the app; needs a one-time console setup with a custom OAuth client in a project without an organization; the app cannot verify the lock-down itself.
+- ADR-25: The enable-list is the IAP access list (`roles/iap.httpsResourceAccessor`), managed by the admin in console or gcloud. Status: proposed. Supersedes the revision-1 ADR-25 (secret volume with polling), superseded by A20. Consequence: no reload code; removal delay unmeasured.
+- ADR-26: Server-issued 128-bit session ids bound to the caller's email; 404 for missing and foreign alike; table full -> 503, no eviction of others. Status: proposed (revised: per-user session cap dropped with per-user quotas).
+- ADR-27: Service-wide in-memory limiter (30 per minute, one at a time, 2.00 USD per UTC day); resets on restart accepted; workspace limit is the hard cap. Status: proposed (revised: per-user limits dropped).
+- ADR-28: Trace retention 30 days via the `_Default` bucket default, no custom bucket or sink; question text and email kept; deletion by retention only. Status: proposed (revised: simpler than revision 1).
+- ADR-29: Live-play policy is the existing env var, switched by a new revision. Status: proposed (confirmed by A20).
+- ADR-30: Trust the IAP email header without JWT signature verification, protected by the lock-down, unsigned cross-checks and rollout tests; signature verification is an optional H7 with one dependency (3.5). Status: proposed, human decision D-10.
+- ADR-31: Web client MVP is one stdlib-served page, same origin, strict CSP, custom-header CSRF defence. Status: proposed.
+- ADR-32: The hosted service shares the Anthropic workspace and key with the live eval (8.2). Status: proposed; the human's choice for the small-group phase.
+- ADR-33: Zero fixed monthly infrastructure cost is a design constraint; components with a fixed charge are out of scope and flagged (10.3). Status: proposed (A20).
+
+## 12. Web client (H6) and expansion proposals (A20 item 8)
+
+### 12.1 MVP (H6)
+- `GET /` returns one HTML document with inline CSS and JavaScript (stdlib string constant, no file serving, no framework, no external font or script, no login code: IAP already signed the user in).
+- Behaviour: on load or on the new-session button the page calls `POST /session`, shows the fixed notice bar at the top from the page's own server-rendered text (and the `notice` field), then a conversation list, a text box and a send button. Send posts `/chat`; the answer is shown as text (`textContent`, never `innerHTML`). Errors (401, 404, 429, 503, non-JSON such as an expired IAP session redirect) show a short plain message and, for 404, offer a new session; 429 and 503 show the retry time from `Retry-After`.
+- Headers on the page: `Content-Security-Policy` with a per-response nonce (`default-src 'none'; script-src 'nonce-...'; style-src 'nonce-...'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`), `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`.
+- The page keeps no transcript in browser storage; closing the tab ends the conversation on the client side.
+- Size estimate: about 150 lines of HTML and JS, about 20 lines of server code.
+
+### 12.2 Expansion tiers
+The earlier tiers T1-T5 were suggested by Claude Opus outside the loop; their text is not in the repository (only the human directive mentions them), so they could not be reviewed line by line. Instead the team proposes its own tiers below. Proposals only, nothing is built, each needs a human decision and, where marked, a cost check against the zero-fixed-cost rule.
+
+| Tier | Proposal | Needs | Cost rule check |
+|---|---|---|---|
+| P1 | Admin usage view: daily cost and question counts from the trace lines (a saved Cloud Logging query, no new service) | none | No cost |
+| P2 | Web page comfort: copy answer, mobile layout, transcript download held in the browser only (no server storage) | stdlib JS | No cost |
+| P3 | Structured hand form (cards, position, stack, pot) that fills the existing tools' inputs, so users avoid parsing errors | tool-input mapping, tests | No cost |
+| P4 | Per-user memory across sessions keyed by IAP email, on a managed store | new design, privacy review, store with a free tier whose price must be verified | Unverified; reject if any fixed charge |
+| P5 | Scale-out: separate Anthropic workspace and key for hosting, per-user quotas, persistent counters, more than one instance | new design | Likely fixed charges; out of scope until the human lifts the rule |
+
+## 13. Code scope and risk per increment (estimates; nothing written)
 
 Ordered, each small, each ships its tests, each leaves the default (local, `hosted` off) behaviour unchanged. QA owns TEST_PLAN.md rows.
 
 | Inc | Content | Files and lines (est.) | Risk |
 |---|---|---|---|
-| H0 | A18 increment: `memory_backend: none`, `trace_sink: stdout`, `mcp: off`, bound `Tracer.records`, Dockerfile hosted env | per PROPOSAL section 5: about 85 lines, plus `trace.py` list bound (5) | Low: missed None guard gives a 500; default path untouched |
-| H1 | Hosted switch, `auth.py` (token hash lookup, enable-list loader with TTL reload, fail closed), `scripts/psa_users.py` (add, disable, list; offline), handler auth before lock, minimal `/health`, startup refusal to listen on a non-local address with `hosted` off is NOT added (would break the current Docker flow) | `auth.py` about 90, `api.py` about 30, `config.py` about 20, script about 70 | Medium: auth bug is a security bug; mitigated by fail-closed design and tests below |
-| H2 | Server-issued sessions: `POST /session`, `Session.owner`, ownership check, per-user cap, 404 rules, `/session/end` rule, user in traces | `api.py` about 50, `session.py` 2, `agent.py`/`trace.py` about 10 | Medium: must keep local client-id mode intact; test both modes |
-| H3 | `limits.py` (sliding window, in-flight, daily budgets, global ceiling, failed-auth throttle), wire into handler and `Service.chat`, record `Reply.cost_usd` | `limits.py` about 100, `api.py` about 30, `config.py` about 15 | Medium: lock and counter races; one lock, small code, injectable clock (same as `Service(clock=...)`) |
-| H4 | Notice constant and fields, README Hosted API section, DEPLOY_LOCAL pointer, hosted Dockerfile env (`PSA_HOSTED=1`, `PSA_USERS_FILE`, no `/data` volume), TEST_PLAN rows | about 30 lines code, docs | Low |
-| H5 | Local container check with `PSA_LLM=mock` and a temp users file (build, run, authenticated flow, remove; no push, no cloud) | no product code | Low; D6 cleanup required |
+| H0 | A18 increment: `memory_backend: none`, `trace_sink: stdout`, `mcp: off`, bound `Tracer.records`, Dockerfile hosted env | per PROPOSAL section 5 about 85 lines, plus `trace.py` list bound (5) | Low: a missed None guard gives a 500; default path untouched |
+| H1 | Hosted switch and IAP identity: read email from header, JWT-email fallback and unsigned cross-checks, 401 path, minimal `/health`, `user` in traces, CSRF header rule. No token code | `identity.py` about 40, `api.py` about 25, `config.py` about 10 | Medium: identity bug is a security bug; fail closed on any missing or malformed header |
+| H2 | Server-issued sessions: `POST /session`, `Session.owner`, ownership check, 404 rules, `/session/end` rule, 503 when full | `api.py` about 40, `session.py` 2 | Medium: must keep local client-id mode intact; test both modes |
+| H3 | `limits.py`: sliding window, non-blocking one-at-a-time, UTC daily budget, wired into handler and `Service.chat`, `Reply.cost_usd` recorded | `limits.py` about 60, `api.py` about 20, `config.py` about 6 | Medium: lock and counter races; one lock, injectable clock |
+| H4 | `HOSTED_NOTICE` and `notice` field, README Hosted API section, DEPLOY_LOCAL pointer, hosted Dockerfile env (`PSA_HOSTED=1`, no `/data` volume) | about 15 lines code, docs | Low |
+| H5 | Local container check with `PSA_LLM=mock` and a test identity header (build, run, flow, remove; no push, no cloud) | no product code | Low; D6 cleanup required |
+| H6 | Web page: `GET /`, inline HTML and JS, CSP nonce, notice bar, new-session button | about 170 lines | Low to medium: XSS if a reply is inserted as HTML; tests below |
+| H7 (optional, only if D-10 chooses verification) | ES256 signature verification of `x-goog-iap-jwt-assertion` with key cache | about 50 lines, one pinned dependency | Medium: dependency and key fetch |
 
-No prompt, tool, gate, golden-set or eval code changes, so answer quality and the eval gate are untouched and no live run is needed (D10, D12). The
-full existing suite (828 passed at the last gate) must stay green.
+No prompt, tool, gate, golden-set or eval code changes, so answer quality and the eval gate are untouched and no live run is needed (D10, D12). The full existing suite (1237 passed at the last gate) must stay green. Total new product code about 400 lines plus tests; new dependencies: none (H7 would add one).
 
-Total new product code about 450 lines plus tests; one new dependency: none (stdlib `hashlib`, `hmac`, `secrets`, `json`).
-
-## 13. Test plan (mocked: no network, no key, no node, no cloud)
+## 14. Test plan (mocked: no network, no key, no node, no cloud)
 
 Unit (clock injected, `ScriptedLLM` or `MockPolicyLLM`):
-- U-auth: hash and compare; missing, malformed, unknown, disabled, wrong-scheme header all give the identical 401 body; `/health` open and minimal; hosted startup with a missing or invalid users file denies all (503) and never allows.
-- U-allowlist (add/remove): write users file v1 (alice), request works; rewrite v2 adding bob, advance clock 31 s, bob works; v3 disables alice, advance clock, alice gets 401 and her sessions are gone; invalid JSON v4 keeps v3 and traces `users_reload_failed`; reload does not happen inside the interval.
-- U-owner (ownership isolation): A creates a session; B `chat` with A's id gets 404 `session_not_found` with a body identical to a nonexistent id; B `/session/end` on A's id gets the same 404 and A's session still works; GET/DELETE `/memory` by B changes nothing of A; B creating more than 3 sessions never evicts A's; global cap gives 503 and does not evict; hosted `chat` with a client-chosen unknown id gets 404 and creates nothing; local mode (hosted off) still accepts client ids (regression).
-- U-limits: per-user rate window with fake clock (10 pass, 11th gets 429 and `Retry-After`, passes after the window); in-flight 429 `busy` with two threads; per-user daily budget with `ScriptedLLM` reporting cost (admit until used >= budget, then 429 `daily_budget_exceeded`, zero further model calls via `ScriptedLLM.calls`), resets at UTC midnight on the fake clock; per-user override; global daily ceiling 503 for every user; global rate 429; failed-auth throttle; refusals cost 0; restart simulation (new `Service`) resets counters (documents section 6.2).
-- U-notice: `POST /session` response `notice` equals `HOSTED_NOTICE` exactly; the first chat response has it, the second does not; the README Hosted API section contains the same string (static check); the reply text and gate output are unchanged (the notice is not in `reply`).
+- U-identity: header `accounts.google.com:Alice@Example.com` -> user `alice@example.com`; prefix missing, wrong prefix, empty, two addresses, over 254 chars, header injection characters -> 401 with identical body; JWT-only request uses the `email` claim; header and JWT email mismatch -> 401 and `identity_mismatch` traced; no header at all -> 401 and zero model calls (`ScriptedLLM.calls`); `/health` open and minimal; hosted off ignores the headers.
+- U-owner: A creates a session; B `chat` with A's id gets 404 `session_not_found` with a body identical to a nonexistent id; B `/session/end` on A's id gets the same 404 and A's session still works; email case differences map to one user; hosted `chat` with an unknown client-chosen id gets 404 and creates nothing; a full table gives 503 and evicts nothing; local mode still accepts client ids (regression).
+- U-limits: 30 per minute window with a fake clock (30 pass, the 31st gets 429 and `Retry-After`, passes after the window); one at a time with two threads gives 429 `busy` without waiting; daily budget with `ScriptedLLM` reporting cost (admit until used >= 2.00, then 503 `service_budget_exceeded`, zero further model calls), resets at UTC midnight on the fake clock; refusals cost 0; restart simulation (new `Service`) resets counters (documents section 6).
+- U-notice: `POST /session` response `notice` equals `HOSTED_NOTICE` exactly and the field appears only there; the reply text and gate output are unchanged; the README Hosted API section contains the same string and the sentence mentions the account email (static check).
+- U-web: `GET /` returns 200 `text/html`, contains the notice in the top fixed element, CSP header present with a fresh nonce per response, no `http://` or `https://` URL other than relative ones, no `innerHTML`, no `eval`; POST without JSON content type or without `X-PSA-Client` gets 400; reply containing `<script>` is shown as text (static check of the JS code path, plus a headless-free string test).
 - U-memory-none: AC-18b, AC-38, AC-39 as in PROPOSAL section 6 (U-1..U-3, IT-A..IT-C).
-- U-stdout: AC-45: one valid JSON line per record on stdout, `user` present, redaction applied, bearer token and `sk-ant-` strings never appear in stdout or stderr after a full authenticated flow (capture both streams), `Tracer.records` bounded.
-Integration (handler on port 0): full flow `POST /session` -> `/chat` x2 -> `/session/end` with auth; 401 and 404 paths over real HTTP; request log lines contain no `Authorization` value.
-E2E (subprocess, mock LLM, `timeout=`): `serve` with `PSA_HOSTED=1`, temp users file, ephemeral port, started and stopped within the test; E2E container check H5 with docker, container removed afterwards.
-Regression: AC-16, AC-17, AC-18, AC-19 on the default backend; mocked eval as a harness check only.
+- U-stdout: AC-45: one valid JSON line per record on stdout, `user` present, redaction applied, no key, cookie or Authorization value in stdout or stderr after a full flow (capture both streams), `Tracer.records` bounded.
+Integration (handler on port 0): full flow `POST /session` -> `/chat` x2 -> `/session/end` with a test identity header; 401 and 404 paths over real HTTP; request log lines contain no header values.
+E2E (subprocess, mock LLM, `timeout=`): `serve` with `PSA_HOSTED=1`, ephemeral port, started and stopped within the test; container check H5 with docker, container removed afterwards.
+Regression: AC-16, AC-17, AC-18, AC-19 on the default backend; the full suite (1237 passed at the last gate) stays green; mocked eval as a harness check only.
+Not testable offline (human, rollout): AT-1 to AT-6 in section 11.1.
 
-## 14. Rollout (paper; every step a human decision point; none executed)
+## 15. Hosted sign-off gate (H-D7, raised again after A20)
 
-1. Human reviews this document, decides D-1 to D-8 (section 16), signs off (section 15). PRD and DESIGN amendments applied by their owners with re-sign-off (D7).
-2. Developer builds H0 to H5; QA runs the mocked suite and H5; architect reviews each increment against this document.
-3. Human creates a GCP project, billing budget with alerts, enables Cloud Run, Artifact Registry, Secret Manager, Cloud Logging. Check the org policy permits unauthenticated invocation (open decision D-3).
-4. Create the Anthropic workspace with a monthly spend limit and a service key; store it as a Secret Manager secret; never in chat or files.
-5. Admin generates tokens offline with `scripts/psa_users.py`, creates secret `psa-users`.
-6. Create the Cloud Logging bucket, sink, exclusion and 30-day retention (section 7.4) before the first real question; verify `retentionDays`.
-7. Push the image (human action) to Artifact Registry, record the digest. Deploy: `--max-instances=1`, `--min-instances=0`, concurrency about 4, 1 vCPU, 512 Mi, timeout above 60 s, allow unauthenticated at the platform layer, secrets (key as pinned env var, `psa-users` as volume), env `PSA_HOSTED=1`, `PSA_MEMORY_BACKEND=none`, `PSA_TRACE_SINK=stdout`, `PSA_HOST=0.0.0.0`, `PSA_PORT` matching the platform (all flags to be verified against `gcloud run deploy --help` on the day).
-8. Smoke: `/health` 200; no-token call gets 401; authenticated session; one real question; compare cost line, Cloud Logging record and Anthropic usage.
-9. Measure and record the real delay between `versions add` and the app seeing a change (section 4.2) and adjust `users_reload_s` or the doc.
-10. Notify users with their tokens and the section 7.1 notice. Add uptime check and budget alerts.
-Rollback: Cloud Run revisions, `update-traffic` to the previous revision. Emergency stop: disable all users in the secret (effective within the reload interval), set max instances to 0 or delete the service, revoke the Anthropic key. Teardown: delete service, image, both secrets, log buckets, sink, budget; check the billing page. Nothing durable to clean (no memory data).
-
-## 15. Hosted sign-off gate (H-D7)
-
-Implementation of this design starts only after human approval. Until the human records approval of this document:
-- no hosted-mode product code (increments H0 to H5) is written or merged, no Dockerfile hosted variant is committed;
-- no PRD or DESIGN edit is made; amendments in section 11 are applied only by their owners after approval, with re-sign-off (D7);
-- no GCP project, billing account, Anthropic workspace, secret, registry or other cloud resource is created or touched (D5);
+Implementation starts only after human approval of this whole document. Until the human records approval:
+- no hosted-mode product code (H0 to H6) is written or merged, no Dockerfile hosted variant is committed;
+- PRD.md and DESIGN.md receive only the one-line pointer (section 11.2), nothing else;
+- no GCP project, billing account, OAuth client, secret, registry or other cloud resource is created or touched (D5);
 - no live eval is run (D10, D12); the mocked suite is the only test activity.
-Approval must name the decisions in section 16 (or accept the proposed defaults). Any change the human requests to sections 3 to 9 is
-made in this document first (new ADR), not in code.
+Approval names the decisions in section 16 (or accepts the proposed answers). Any change to sections 3 to 9 is made here first (new ADR), not in code.
 
 Sign-off checklist (human ticks; architect, QA and PM review before):
-- [ ] Auth choice accepted (ADR-24: app-level hashed tokens) or alternative chosen (D-1).
-- [ ] User-management mechanism accepted (ADR-25: Secret Manager volume, 30 s poll) (D-2).
-- [ ] Org policy permits unauthenticated invocation, or fallback chosen (D-3).
-- [ ] Limit defaults accepted or changed (section 6.1) (D-4); reset-on-restart consequence understood and strengthening option chosen or declined (D-5).
-- [ ] Notice wording approved, delivery as a JSON field or also in reply text (D-6).
-- [ ] Live-play switch via env var and new revision accepted (D-7).
-- [ ] 30-day question-text retention and retention-based (not per-entry) deletion accepted (D-8).
-- [ ] Cost estimate seen with its unverified items; Anthropic workspace limit amount chosen (D-9).
-- [ ] PRD amendments (11.1) and DESIGN amendments (11.2) approved for application by owners.
-- [ ] Increment order H0 to H5 accepted; written approval recorded in human_directives or an answer id.
+- [ ] IAP direct on Cloud Run accepted, with the one-time console setup and custom OAuth client for a project without an organization (ADR-24, 3.2).
+- [ ] Lock-down procedure and AT-1 accepted (3.4).
+- [ ] Identity by header without JWT signature verification accepted, or H7 chosen (ADR-30, D-10).
+- [ ] Service-wide limits (30 per minute, one at a time, 2.00 USD per UTC day) and reset-on-restart consequence accepted (section 6).
+- [ ] Shared Anthropic workspace and its four consequences accepted (8.2).
+- [ ] Notice wording and placement approved (7.1, 7.2).
+- [ ] Live-play switch by env var and new revision accepted (section 9).
+- [ ] 30-day retention in `_Default`, retention-only deletion, email included (7.4).
+- [ ] Cost section seen: zero fixed charges, verified prices, open risks 2 and 4 (section 10, 16).
+- [ ] Web page MVP (12.1) and increments H0 to H6 accepted; expansion proposals P1-P5 noted only.
+- [ ] Written approval recorded in human_directives or an answer id.
 
-## 16. Risks and open decisions
+## 16. Risks and decisions
+
+Decisions superseded or closed by A20: D-1 (auth) superseded by IAP; D-2 (user list) dropped; D-3 (org policy) dropped; D-4 (limits) replaced by service-wide limits; D-5 (resets) accepted; D-6 (notice delivery) decided; D-7 (live-play switch) confirmed; D-8 (retention) confirmed; D-9 (workspace limit amount) decided as shared workspace under the existing limit.
+
+Open for the sign-off:
+- D-10 JWT signature verification: not in the MVP (recommended) or optional increment H7 with one dependency.
+- D-11 Accept the Google consent-screen setup (External audience) and its possible warnings (risk 3).
+- D-12 Expansion proposals P1-P5: which, if any, to plan later.
+- D-13 Proceed to implementation (H-D7).
 
 Risks:
-1. Public URL with app-level auth: an auth bug exposes the model and the API key budget. Mitigation: fail closed, identical 401, tests, global failed-auth throttle, workspace limit.
-2. Counters reset on restart (section 6.2): daily budgets are soft; the Anthropic workspace limit is the only hard cap.
-3. Bearer token leak (shared, pasted in chat or shell history): revoke by disabling the user, effective within the reload interval; tokens are not bound to a device.
-4. Mounted-secret refresh delay not documented in what was fetched; if long, removal is slower than 30 s. Measured at rollout.
-5. Single lock: one slow question delays the group (up to 60 s); mitigated by one in-flight per user and small group size.
-6. Traces hold question text for 30 days and are readable by the admin; privacy depends on the notice and on retention being set before use. Per-entry deletion not guaranteed.
-7. Unbounded `Tracer.records` list in RAM (section 7.5); fixed in H0.
-8. Org policy may forbid unauthenticated Cloud Run services (source 1 wording); then option A or another host is needed.
-9. Prices: several are second-hand or unverified (section 10); estimate is order of magnitude.
-10. Live-play `warn` on a group service puts the "study tool, not for live play" responsibility on users; the human can switch to `refuse` (section 9).
-11. Scope is a group of at most 15 users with one instance; more users or per-user persistent memory needs a different design (managed store and identity), not an extension of this one.
+1. Lock-down drift: an accidental `allUsers` invoker grant would let anyone forge the identity header and spend the budget. Mitigation: AT-1, recorded policy snapshot, service-wide limits, workspace limit, optional H7.
+2. Direct-IAP identity delivery not confirmed: the pages read describe the identity headers and JWT for the load-balancer path; for IAP directly on Cloud Run they say the app should verify `x-goog-iap-jwt-assertion` (aud format for Cloud Run given, S8) and that IAP passes `X-Serverless-Authorization` (S6), but no page read states which headers the container receives or that IAP strips client-sent copies in this mode. If no email reaches the container, identity cannot be derived and the design stops at AT-4; the only Google-documented fallback found (load balancer) breaks the cost rule. Check at rollout before real users.
+3. Consent screen with External audience: whether a personal-account project's consent screen is in "Testing" or "In production" status, any unverified-app warning, any test-user limit or token lifetime, and whether a Gmail user outside the project can sign in without extra steps were not found in the pages read (S5 mentions Google verification for custom branding). Unverified; AT-3 checks it with a real second account.
+4. Charge for IAP customization: S3 lists "to customize IAP" as a paid Chrome Enterprise Premium capability. The setup in 3.2 appears not to be it (S1, S6 describe it as standard, no charge mentioned), but the boundary is not defined in the pages read. Check that the console shows no purchase step; the billing page after AT-6 is the proof.
+5. Access-list removal delay unmeasured (AT-3).
+6. Counters reset on restart; budgets are soft; shared workspace can be exhausted by either use (8.2).
+7. Single lock: one slow question blocks the group up to 60 s; mitigated by `busy` 429 and the small group.
+8. Traces hold question text and email for 30 days, readable by the admin; Google's own request and audit logs may also hold the email and are not governed by this design (not retrieved). Per-entry deletion is not provided.
+9. IAP session expiry and cookie behaviour not documented in the pages read; the page shows a generic "reload and sign in" message for non-JSON replies. SameSite is unverified, hence the custom-header defence (5.4).
+10. Scripts and curl cannot call the API without extra IAP programmatic setup (3.3); out of scope.
+11. Prices: all verified on official pages on 2026-12-08 (10.1, none unreadable); unverified items are Cloud Billing budget alert cost, Cloud Monitoring, networking beyond the free GiB, and Google's removal propagation time. They do not add a fixed charge as far as the pages read show.
+12. Live-play `warn` on a group service puts the "study tool, not for live play" responsibility on users; the admin can switch to `refuse` (section 9).
+13. Scope is a small group with one instance; more users or per-user memory needs a different design (P4, P5), not an extension of this one.
 
-Open decisions for the human (proposed answer first):
-- D-1 Auth: app-level hashed tokens (recommended) or Cloud Run IAM only (owner or Google-account users only; no per-user limits).
-- D-2 User list: Secret Manager volume with 30 s polling (recommended) or env-var secret with a revision per change.
-- D-3 Check the org policy allows unauthenticated invocation; if not, which fallback.
-- D-4 Limit defaults: 10 requests/min, 0.25 USD/user/day, 2.00 USD/day global, 3 sessions per user (confirm or change).
-- D-5 Reset-on-restart: accept (recommended with a workspace limit), seed at cold start, or `min-instances=1` (cost unverified).
-- D-6 Notice delivery: JSON field only (recommended) or also prepended to the first reply text.
-- D-7 Live-play switch: env var plus new revision (recommended) or a reloadable policy (more code).
-- D-8 Trace retention: 30 days with question text (decided) and retention-based deletion only; or add a text-off switch.
-- D-9 Anthropic workspace monthly limit amount.
-- D-10 Whether to proceed to implementation (H-D7).
+## 17. Rollout (paper; every step a human decision point; none executed)
+
+1. Human reviews this document, decides D-10 to D-13, signs off (section 15).
+2. Developer builds H0 to H6; QA runs the mocked suite and H5; architect reviews each increment against this document.
+3. Human creates a GCP project with a billing budget (alerts), enables Cloud Run, Artifact Registry, Secret Manager, Cloud Logging and the IAP API.
+4. Store the existing Anthropic key in Secret Manager (never in chat or files).
+5. Push the image (human action) to Artifact Registry, record the digest. Deploy with `--no-allow-unauthenticated --iap`, `--max-instances=1`, `--min-instances=0`, small concurrency, 1 vCPU, 512 Mi, timeout above 60 s, key as pinned env secret, env `PSA_HOSTED=1`, `PSA_MEMORY_BACKEND=none`, `PSA_TRACE_SINK=stdout`, `PSA_HOST=0.0.0.0`, `PSA_PORT` matching the platform (all flags verified against `gcloud run deploy --help` on the day). First enablement of IAP through the console (3.2).
+6. Grant the invoker role to the IAP service agent only; run AT-1 and AT-2.
+7. Add users to the IAP access list; run AT-3 and AT-4 with two real accounts; confirm the retention (AT-5); one real question (AT-6).
+8. Tell users the URL and show the notice. No uptime check (cannot pass IAP); watch the billing page and budget alerts.
+Rollback: Cloud Run revisions, `update-traffic` to the previous revision. Emergency stop: remove all principals from the IAP access list (no redeploy), or set max instances to 0 or delete the service; revoke the Anthropic key (stops the eval as well, 8.2). Teardown: delete service, image, secret, OAuth client; check the billing page. Nothing durable to clean (no memory data).
