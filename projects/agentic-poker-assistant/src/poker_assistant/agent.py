@@ -141,6 +141,11 @@ class Agent:
             self._memory_op(session, trace_id, "log_hand", lambda m: m.log_hand(dict(session.hand_state)) or True)
         session.ended = True
 
+    @property
+    def memory_enabled(self) -> bool:
+        """False when `memory_backend` is `none` (hosted): there is no store and nothing is persisted."""
+        return self.cfg.memory_backend != "none"
+
     def view_memory(self) -> dict:
         """`{preferences, study_log, recent_hands}`; raises `MemoryUnavailable` when there is no store or it fails."""
         if self.memory is None:
@@ -382,4 +387,4 @@ def build_agent(cfg: Config, llm: LLM | None = None, tools: ToolRegistry | None 
         secret = require_api_key(env, secrets_file)
         llm = AnthropicLLM(make_client(secret))
     registry = tools or ToolRegistry(cfg.tables_dir, cfg.native_bin, cfg.concepts_file, cfg.call_timeout_s)
-    return Agent(cfg, llm, registry, Tracer(cfg.trace_dir, secret))
+    return Agent(cfg, llm, registry, Tracer(cfg.trace_dir, secret, sink=cfg.trace_sink))

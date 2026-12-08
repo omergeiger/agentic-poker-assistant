@@ -31,11 +31,11 @@ def stores(tmp_path):
         s.close()
 
 
-def test_file_backend_is_down(tmp_path):
+def test_file_backend_is_off(tmp_path):
     store = file_memory(tmp_path / "m.jsonl")
-    assert store.mcp_status() == "down"
+    assert store.mcp_status() == "off"
     store.save_preference("stakes", "NL50")
-    assert store.mcp_status() == "down"
+    assert store.mcp_status() == "off"
 
 
 def test_mcp_store_is_up_before_first_use_and_status_never_connects(tmp_path, stores):
@@ -70,7 +70,7 @@ def test_file_only_store_that_fails_is_down(tmp_path):
     (good).write_text("")
     store2 = MemoryStore(FileGraphStore(good), 3)
     store2.load_preferences()
-    assert store2.mcp_status() == "down"                          # file backend is down even when it works
+    assert store2.mcp_status() == "off"                          # file backend is off when it works
 
 
 def test_degraded_store_whose_jsonl_also_fails_is_down(tmp_path):

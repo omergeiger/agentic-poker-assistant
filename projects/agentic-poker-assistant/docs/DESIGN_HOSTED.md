@@ -1,10 +1,14 @@
 # DESIGN_HOSTED - Hosted multi-user deployment on Google Cloud Run behind IAP (human answers A18, A19, A20)
 
-Status: PROPOSED (revision 2, cycle 32), paper only, awaiting a new human sign-off (section 15, Hosted sign-off gate H-D7). Author: architect.
-Revision 2 replaces the app-level token authentication of revision 1 with Identity-Aware Proxy (A20). No product code, PRD.md or
+Status: APPROVED (revision 3, approved after changes per human answer A21, cycle 33). Paper only. Author: architect.
+Revision 2 replaced the app-level token authentication of revision 1 with Identity-Aware Proxy (A20). Revision 3 applies the A21 changes:
+signed-JWT identity with signature verification in the MVP (H7 inside the build order, D-10), no unsigned-header fallback, External consent screen
+accepted (D-11), notice last sentence reworded, limits wording made explicit, P1-P5 stay proposals only (D-12). No product code, PRD.md or
 DESIGN.md was changed or reopened (they stay approved; each gets only a one-line pointer to this file). No cloud account or resource
 exists, nothing was spent (D5), no live eval was run, no server was started (D6). The API key and the secrets file were not read (D4, D9).
-This document holds all hosted requirements, ADRs and acceptance tests (A20 item 28); the H-D7 sign-off covers all of it.
+This document holds all hosted requirements, ADRs and acceptance tests (A20 item 28); the A21 approval covers all of it.
+Accepted open risks (A21): the cost of Cloud Billing budget alerts was not read (the AT-6 billing page check covers it); the IAP GA date is cited from the
+Cloud Run release notes (S2), not from an IAP page.
 
 Baseline read: `docs/PROPOSAL_MEMORY_AND_CLOUD.md` (A18), `docs/DEPLOY_CLOUD_PLAN.md`, `docs/DESIGN.md`, `docs/PRD.md`, `Dockerfile`,
 `src/poker_assistant/api.py`, `session.py`, `trace.py`, `agent.py` (Reply), `config/default.yaml`.
@@ -20,9 +24,11 @@ resource in iteration 1" criterion, so the A18 memory criteria are renumbered AC
   Dropped: token code (`auth.py`, `psa_users.py`), enable-list secret and reload, failed-auth throttle, org-policy questions (old D-2, D-3).
 - Cost rule (item 2): zero fixed monthly infrastructure cost. No load balancer, no component with a fixed monthly charge; any such
   component is out of scope and flagged (section 10.3).
-- Identity (item 4): the app reads the user's email from the IAP header, trusted only because the service is locked to IAP. Sessions are
-  server-issued and bound to that email. Traces record the email.
-- Limits (item 5, 6): service-wide only, no per-user quotas: 2.00 USD per UTC day, 30 questions per minute, one question at a time; per-question
+- Identity (item 4, A21 items 32/33): identity is the `email` claim of the signed `x-goog-iap-jwt-assertion`, accepted only after signature verification
+  (section 3.5). `X-Goog-Authenticated-User-Email` is not a source of identity; if present it must equal the verified email, otherwise 401. No valid verified JWT
+  = 401 (fail closed). Sessions are server-issued and bound to that email. Traces record the email.
+- Limits (item 5, 6; A21 item 36 accepted as designed): service-wide only, no per-user quotas: 2.00 USD per UTC day, 30 questions per minute (`POST /session`
+  counts toward the same window), one question at a time (a second concurrent question gets an immediate 429 `busy`); per-question
   caps unchanged. In-memory counters reset on restart (soft limits); the Anthropic workspace limit is the hard ceiling.
 - Anthropic workspace (item 7): shared with the live eval (section 8.2).
 - Client (item 8): MVP is H6, a minimal web chat page behind IAP.
@@ -37,7 +43,7 @@ flowchart LR
   B[User browser: Google sign-in] -->|HTTPS| IAP[IAP on the Cloud Run service]
   IAP -->|only caller allowed: IAP service agent, roles/run.invoker| H
   subgraph INST[Cloud Run instance, max instances 1, min 0, stateless]
-    H[Handler: identity from IAP header, then limits, then lock] --> S[Service: session table with owner email]
+    H[Handler: verified IAP JWT identity, then limits, then lock] --> S[Service: session table with owner email]
     S --> A[Agent, memory none]
     A -->|HTTPS, key passed explicitly| AN[Anthropic API]
     S --> T[Tracer, stdout sink]
@@ -50,7 +56,7 @@ flowchart LR
 
 Request order inside the process (all before the agent lock, so a rejected request never waits behind a slow question):
 1. Parse and size-check the request (existing 64 KB cap). In hosted mode, `POST` requires `Content-Type: application/json` and header `X-PSA-Client: web` (section 5.4).
-2. Identity: read the IAP email header (section 3.3); absent or malformed -> `401 unauthenticated`, no model call.
+2. Identity: verify the signed `x-goog-iap-jwt-assertion` and take its `email` claim (section 3.5); missing, invalid, expired or unverifiable -> `401 unauthenticated`, no model call.
 3. Service-wide limits (section 6): per-minute window, daily budget; one-at-a-time by non-blocking lock acquire -> 429 or 503 with `Retry-After`.
 4. Resolve the session and check the owner (404 if not the caller's); run `Agent.ask`.
 5. Record the actual cost of the answer against the daily budget.
@@ -101,22 +107,22 @@ is likely a personal one (no organization), so:
   keeping ingress at `all` is correct (an internal-only ingress would block browsers).
 - Verification (AT-1, AT-2, run by the human at rollout, never skipped): `gcloud run services get-iam-policy` lists no `allUsers` or `allAuthenticatedUsers` and only the IAP service agent with `roles/run.invoker`;
   `gcloud run services describe` shows `Iap Enabled: true` (S1); an unauthenticated browser or curl request to the `run.app` URL does not return application content.
-- Whether the service agent is the only principal that may carry the invoker role is a property of the IAM policy the admin controls; the app cannot check it. A later accidental `allUsers` grant would let anyone forge the identity header (section 3.5). Mitigation: the rollout check, a recorded policy snapshot, and the optional JWT verification (D-10).
+- Whether the service agent is the only principal that may carry the invoker role is a property of the IAM policy the admin controls; the app cannot check it. A later accidental `allUsers` grant would let anyone reach the container directly; because identity comes only from a signature-verified JWT (section 3.5), such a caller still cannot forge an identity (it can only spend what the limits allow before getting 401). Mitigation: the rollout check, a recorded policy snapshot, and JWT verification (D-10, decided).
 
-### 3.5 Identity: how the app learns who is calling
+### 3.5 Identity: how the app learns who is calling (A21 items 32/33, D-10 decided)
 
-- Header: IAP passes the user's email in `X-Goog-Authenticated-User-Email` as `accounts.google.com:<email>` and a signed JWT in `x-goog-iap-jwt-assertion` (S7, retrieved 2026-12-08).
-  The app takes the email from the first header (strip the `accounts.google.com:` prefix, lowercase, validate as a plain email of at most 254 characters) and uses it as the user id for ownership, traces and logs.
-  If that header is missing but the JWT header is present, the app uses the `email` claim from the JWT payload, decoded with `base64` and `json`, signature not checked (same trust level, same reason).
-  If neither exists -> `401 unauthenticated`.
-- Why the unsigned header may be trusted here: with the service locked as in 3.4, a request can reach the container only through IAP, and S7 states that the load balancer strips client-supplied `x-goog-authenticated-*` headers
-  (the page words this only for the load balancer path; wording for IAP directly on Cloud Run was not found, see risk 2). Google's own guidance (S7) is stronger: "your app must validate every request by checking the x-goog-iap-jwt-assertion" and "you shouldn't rely on [the email headers] as a security mechanism".
-  S8 warns that an attacker who bypasses the proxy "can forge the unsigned identity headers".
-- Should the signed JWT be verified, and at what cost (recommendation, decision D-10):
-  - Verification needs ES256 signature checking (S8: `alg` ES256, key from `https://www.gstatic.com/iap/verify/public_key-jwk`, issuer `https://cloud.google.com/iap`, audience `/projects/PROJECT_NUMBER/locations/REGION/services/SERVICE_NAME`, `exp` with 30 s skew allowed).
-    The standard library has no ECDSA. Options: (a) one new pinned dependency (`cryptography`, a compiled wheel, about 40 new lines plus a cached HTTPS key fetch from gstatic; image grows by an amount not measured; D3 cost and a second outbound dependency), (b) hand-written P-256 verification (rejected: custom cryptography).
-  - Recommendation: do not verify in the MVP. The control that matters is the lock-down (3.4), checked at rollout; the blast radius of a broken lock-down is bounded by the service-wide limits and the workspace limit, and the group is small and trusted. Cheap defence in depth without a dependency: when both headers are present, require the JWT payload email to equal the header email and `iss`, `aud` and `exp` to match (unsigned checks catch misconfiguration, not forgery); log a `identity_mismatch` record and answer 401 on mismatch.
-  - This deviates from Google's "must" wording and is therefore an explicit human decision (D-10). If the human chooses verification, it becomes optional increment H7 (about 40 lines plus one dependency and tests with a locally generated EC key), no other section changes.
+- Source: the `email` claim of the signed `x-goog-iap-jwt-assertion` header, accepted only after the signature has been verified. The app lowercases it and validates it as a plain email of at most 254 characters; it is the user id for ownership, traces and logs.
+- `X-Goog-Authenticated-User-Email` is no longer a fallback and never a source of identity. If present it must equal the verified email (after stripping the `accounts.google.com:` prefix and lowercasing); a mismatch is traced as `identity_mismatch` and answered 401. If absent, nothing happens.
+- No valid verified JWT (header missing, malformed, bad signature, wrong `iss` or `aud`, expired, `email` claim missing or invalid) -> `401 unauthenticated` with one identical body, zero model calls. Fail closed.
+- Verification rules, from S8 (https://docs.cloud.google.com/iap/docs/signed-headers-howto, re-read and retrieved 2026-12-08):
+  - `alg` must be `ES256`; any other value, including `none`, is rejected before any key is used. `kid` must match one key in the IAP key file.
+  - Public keys: `https://www.gstatic.com/iap/verify/public_key-jwk` (JWK; the same keys as a `kid` dictionary at `.../public_key`). Cached in memory by `kid`; refetched at most once per 5 minutes and only when an unknown `kid` arrives or the cache is older than 1 hour (bounded refresh, so a flood of bad tokens cannot cause a flood of outbound fetches). If keys cannot be fetched and no cached key matches, fail closed (401); a fetch failure never lets a request through. Stale cached keys may keep verifying while the fetch fails.
+  - `iss` must equal `https://cloud.google.com/iap`.
+  - `aud` must equal `/projects/PROJECT_NUMBER/locations/REGION/services/SERVICE_NAME` for this Cloud Run service; configured by a non-secret config key (`iap_audience`), required when `hosted` is on (startup fails if hosted is on and it is unset).
+  - `exp` must be in the future and `iat` in the past, each with 30 seconds of skew allowed; the token lifetime may not exceed 10 minutes plus twice the skew (S8).
+- Dependency: ES256 needs ECDSA, which the standard library lacks. One new pinned dependency, `cryptography` (compiled wheel), accepted under D3 (A21). No hand-written cryptography. About 50 lines for the verifier plus a cached key fetch using `urllib`. The mocked tests never touch the network (section 14).
+- Trust model: the lock-down (3.4) remains required (AT-1, AT-2), but identity no longer depends on it; the signature does.
+- go/no-go (AT-4): the signed header must actually reach the container with IAP directly on Cloud Run. If no identity reaches the container, hosting stops and the question returns to the human. No load balancer fallback (cost rule, ADR-33).
 - In local mode (hosted off) none of this applies; CLI behaviour is unchanged.
 
 ## 4. User management (replaces revision-1 section 4)
@@ -157,6 +163,8 @@ All counters are in process RAM (a small `Limiter` object, thread-safe, injectab
 | Per question (unchanged) | `cost_cap_usd` 0.08, token totals, 8 steps, 60 s | existing degrade path |
 | Message size | 4000 chars (existing) | 400 |
 
+Explicitly (A21 item 36): `POST /session` counts toward the 30-per-minute window like a question, and while one question is running a second concurrent question gets an immediate 429 `busy` (no waiting).
+
 Admission rule: a question is admitted while `used < 2.00`; the answer's actual cost is then added (`Reply.cost_usd`, `agent.py:43`), so overshoot is at most one question, bounded by 0.08 USD. Refusals, redirects and canned replies cost 0. Every limit hit is traced as a `limit` record (email, limit name) and returned as the structured error, never a stack trace. A typical question costs about 0.01 USD (EVAL_REPORT run 7: 54 asks, 0.5389 USD; project data, not a price), so the daily ceiling is about 200 typical questions.
 
 Counter resets (accepted, A20 item 6): counters live in RAM, so they reset when the instance restarts: scale to zero after idle (the idle period was not retrieved), a new revision (including the live-play switch, section 9), a crash, or a platform move. After a reset the daily budget is again 2.00 USD, so the "daily" budget means "per instance lifetime within a UTC day". These are soft limits against mistakes and runaway scripts, not a financial guarantee. The hard ceiling is the Anthropic workspace spend limit the human already set in the Console (section 8.2). Strengthening options (cold-start seeding, `min-instances=1`) are not adopted; `min-instances=1` has a fixed idle charge and is out of scope under the cost rule (section 10.3).
@@ -164,7 +172,7 @@ Counter resets (accepted, A20 item 6): counters live in RAM, so they reset when 
 ## 7. Notice, traces and retention (A20 items 9, 13)
 
 ### 7.1 Exact notice wording (one line)
-> Notice: your questions and the assistant's answers, together with your Google account email, are logged for 30 days for operation and cost control, then deleted. Do not enter personal data or details of a live real-money hand. Nothing is saved between sessions.
+> Notice: your questions and the assistant's answers, together with your Google account email, are logged for 30 days for operation and cost control, then deleted. Do not enter personal data or details of a live real-money hand. The assistant does not remember you between sessions.
 
 Exact string constant `HOSTED_NOTICE` in code (one place, tested for equality). It is plain text and not part of any answer, so the output gate and D2 do not apply to it.
 
@@ -262,14 +270,15 @@ Anything later that adds one of these must stop and go to the human first.
 
 ## 11. Hosted requirements, acceptance criteria and ADRs (single home; PRD.md and DESIGN.md only point here, D7)
 
-### 11.1 Requirements (proposed; to be signed off with the whole document)
+### 11.1 Requirements (approved, A21)
 Memory requirements carried over from the A18 proposal section 4.1 (FR-18, FR-19, FR-20, FR-21, NFR-11 wording for `memory_backend: none`), criteria renumbered because AC-37 exists:
 - AC-18b: with `memory_backend` `none` or `file` no MCP connection is opened and no node process is started.
 - AC-38: with `none`, `GET /memory` -> 200 `memory: "disabled"`, `DELETE /memory` -> 200, CLI `/memory` and `/wipe` say disabled and exit 0, no unavailable notice, no memory file.
+- `/health` `mcp` value `off` (H0, review note): MCP not configured, either `memory_backend` `none` (no store) or `file` (JSONL only). It supersedes the `down` that DESIGN.md 4.3 gives a working file-only store; `up|degraded|down` are unchanged for `mcp`. DESIGN.md stays untouched (A21).
 - AC-39: with `none`, a preference stated in a session applies for that session and is absent from a new one.
 
 Hosted requirements:
-- FR-40: Hosted mode (config `hosted: true`) shall identify the caller from the IAP identity header (or the JWT `email` claim); a request without a valid email identity shall get `401 unauthenticated` and no model call; the app shall contain no token, user-list or password code. `/health` is open and returns only status.
+- FR-40: Hosted mode (config `hosted: true`) shall identify the caller only from the `email` claim of the signature-verified `x-goog-iap-jwt-assertion` (ES256, issuer, audience, `exp`); the unsigned email header is never a source and, if present, must match; a request without a valid verified identity shall get `401 unauthenticated` and no model call; the app shall contain no token, user-list or password code. `/health` is open and returns only status.
 - FR-41: In hosted mode sessions shall be created by the server with unguessable ids and bound to the creating email; a request for a session that does not exist or belongs to another email shall return the same 404 `session_not_found`; the table never evicts another user's session.
 - FR-42: In hosted mode the service shall enforce, service-wide, 30 questions per minute, one question at a time and 2.00 USD per UTC day, returning structured 429 or 503 errors with `Retry-After` and making no model call when a limit applies.
 - FR-43: In hosted mode the notice (7.1) shall appear fixed at the top of the web page for the whole session, in a separate `notice` field of the `POST /session` response, and in the README API section; never in answer text.
@@ -279,7 +288,7 @@ Hosted requirements:
 - Risk text for the PRD risk list (kept here): "Hosted counters are in RAM and reset on restart; the Anthropic workspace limit, shared with the live eval, is the hard cost ceiling."
 
 Acceptance criteria:
-- AC-40: hosted mode rejects a request without an IAP email identity with 401 and the model is not called; `/health` returns only status. (FR-40)
+- AC-40: hosted mode rejects a request without a valid signed IAP JWT (missing, bad signature, wrong `aud`, wrong `iss`, expired) with 401 and the model is not called; a mismatching unsigned email header gives 401; `/health` returns only status. (FR-40)
 - AC-41: user B cannot read, continue or end user A's session; B gets the same 404 body as for a nonexistent id; a full table gives 503 and evicts nothing. (FR-41)
 - AC-42: exceeding the per-minute, one-at-a-time or daily limit returns the specified status, code and `Retry-After` with zero model calls. (FR-42)
 - AC-43: `POST /session` response `notice` equals `HOSTED_NOTICE`; the served page contains it in a fixed top element; the README Hosted API section contains it; no reply text contains it. (FR-43)
@@ -290,26 +299,26 @@ Acceptance criteria:
 Deploy-time acceptance tests (human at rollout, paper now; each result recorded in TEST_PLAN):
 - AT-1 lock-down: policy has no `allUsers` or `allAuthenticatedUsers`, only the IAP service agent as invoker, `Iap Enabled: true`.
 - AT-2 anonymous: an anonymous request to the `run.app` URL gets no application content.
-- AT-3 access list: a Google account not on the list is refused; after the admin adds it, it works with no redeploy; after removal it is refused again; record the delay.
-- AT-4 identity: a listed user's session works and the trace `user` equals their email (confirms the header is delivered with direct IAP, risk 2).
+- AT-3 access list: uses a real second Gmail account (D-11): not on the list it is refused; after the admin adds it, it works with no redeploy; after removal it is refused again; record the delay. If the consent screen's "Testing" publishing status restricts outside users, add them as test users or publish the app; what happened is recorded in TEST_PLAN at rollout.
+- AT-4 identity (go/no-go): a listed user's session works, the signed JWT reaches the container, verification succeeds with the deployed `aud`, and the trace `user` equals their email. If no identity reaches the container with IAP directly on Cloud Run, hosting stops and returns to the human (no load balancer).
 - AT-5 retention: `retentionDays` of `_Default` is 30; the notice is visible at the top of the page.
 - AT-6 limits and cost: one real question, compare cost line, Cloud Logging record and Anthropic usage; billing page shows no fixed-charge line.
 
 ### 11.2 Amendments to PRD and DESIGN
-Not applied. PRD.md and DESIGN.md get one pointer line each, "Hosted deployment: see docs/DESIGN_HOSTED.md (proposed, pending H-D7)", and nothing else; this file is the only home of hosted FR, NFR, AC and ADR text. Config keys the build adds (listed here, not in DESIGN.md): `hosted` (`PSA_HOSTED`, default false), `rate_per_min` (30), `global_daily_cost_usd` (2.00), plus the A18 keys `memory_backend: none` and `trace_sink`, and `iap_cross_check` (default true).
+Not applied. PRD.md and DESIGN.md get one pointer line each, "Hosted deployment: see docs/DESIGN_HOSTED.md (approved, revision 3)", and nothing else; this file is the only home of hosted FR, NFR, AC and ADR text. Config keys the build adds (listed here, not in DESIGN.md): `hosted` (`PSA_HOSTED`, default false), `rate_per_min` (30), `global_daily_cost_usd` (2.00), plus the A18 keys `memory_backend: none` and `trace_sink`, and `iap_audience` (`PSA_IAP_AUDIENCE`, required when `hosted` is on). Build task: new dependency `cryptography` (exact pin in `requirements.txt`) and the allowed-pins list in `tests/test_requirements.py` (`ALLOWED`) must be updated in the same increment (H1), otherwise that test fails.
 
 ### 11.3 ADRs (numbers continue after ADR-22)
-- ADR-23 (carried from A18): persistent memory is a deployment setting; hosted runs with `none`, local default stays `mcp`. Status: accepted by A19, final with sign-off.
-- ADR-24: Hosted authentication is IAP enabled directly on the Cloud Run service. Status: proposed. Supersedes the revision-1 ADR-24 (app-level hashed tokens), superseded by A20. Options: IAM invoker only; app tokens; IAP via load balancer (fixed cost, rejected); IAP direct (chosen). Consequences: Google sign-in, no auth code; the access list lives outside the app; needs a one-time console setup with a custom OAuth client in a project without an organization; the app cannot verify the lock-down itself.
-- ADR-25: The enable-list is the IAP access list (`roles/iap.httpsResourceAccessor`), managed by the admin in console or gcloud. Status: proposed. Supersedes the revision-1 ADR-25 (secret volume with polling), superseded by A20. Consequence: no reload code; removal delay unmeasured.
-- ADR-26: Server-issued 128-bit session ids bound to the caller's email; 404 for missing and foreign alike; table full -> 503, no eviction of others. Status: proposed (revised: per-user session cap dropped with per-user quotas).
-- ADR-27: Service-wide in-memory limiter (30 per minute, one at a time, 2.00 USD per UTC day); resets on restart accepted; workspace limit is the hard cap. Status: proposed (revised: per-user limits dropped).
-- ADR-28: Trace retention 30 days via the `_Default` bucket default, no custom bucket or sink; question text and email kept; deletion by retention only. Status: proposed (revised: simpler than revision 1).
-- ADR-29: Live-play policy is the existing env var, switched by a new revision. Status: proposed (confirmed by A20).
-- ADR-30: Trust the IAP email header without JWT signature verification, protected by the lock-down, unsigned cross-checks and rollout tests; signature verification is an optional H7 with one dependency (3.5). Status: proposed, human decision D-10.
-- ADR-31: Web client MVP is one stdlib-served page, same origin, strict CSP, custom-header CSRF defence. Status: proposed.
-- ADR-32: The hosted service shares the Anthropic workspace and key with the live eval (8.2). Status: proposed; the human's choice for the small-group phase.
-- ADR-33: Zero fixed monthly infrastructure cost is a design constraint; components with a fixed charge are out of scope and flagged (10.3). Status: proposed (A20).
+- ADR-23 (carried from A18): persistent memory is a deployment setting; hosted runs with `none`, local default stays `mcp`. Status: accepted (A19, A21).
+- ADR-24: Hosted authentication is IAP enabled directly on the Cloud Run service. Status: accepted (A21). Supersedes the revision-1 ADR-24 (app-level hashed tokens), superseded by A20. Options: IAM invoker only; app tokens; IAP via load balancer (fixed cost, rejected); IAP direct (chosen). Consequences: Google sign-in, no auth code; the access list lives outside the app; needs a one-time console setup with a custom OAuth client in a project without an organization (External consent screen accepted, D-11); the app cannot verify the lock-down itself, which is why identity rests on the verified JWT (ADR-30).
+- ADR-25: The enable-list is the IAP access list (`roles/iap.httpsResourceAccessor`), managed by the admin in console or gcloud. Status: accepted (A21). Supersedes the revision-1 ADR-25 (secret volume with polling), superseded by A20. Consequence: no reload code; removal delay unmeasured.
+- ADR-26: Server-issued 128-bit session ids bound to the caller's email; 404 for missing and foreign alike; table full -> 503, no eviction of others. Status: accepted (A21; revised: per-user session cap dropped with per-user quotas).
+- ADR-27: Service-wide in-memory limiter (30 per minute, one at a time, 2.00 USD per UTC day); resets on restart accepted; workspace limit is the hard cap. Status: accepted (A21; revised: per-user limits dropped).
+- ADR-28: Trace retention 30 days via the `_Default` bucket default, no custom bucket or sink; question text and email kept; deletion by retention only. Status: accepted (A21; revised: simpler than revision 1).
+- ADR-29: Live-play policy is the existing env var, switched by a new revision. Status: accepted (A21; confirmed by A20).
+- ADR-30 (revised in revision 3): Identity is the `email` claim of the ES256-verified `x-goog-iap-jwt-assertion`; the unsigned email header is not a fallback and must match if present; no valid JWT = 401. Options: trust the unsigned header behind the lock-down (revision 2 recommendation, rejected by A21: contradicts Google's "must validate" guidance and fails open on lock-down drift); verify the JWT with `cryptography` (chosen); hand-written P-256 (rejected: custom cryptography). Consequences: one new pinned dependency (D3), about 50 lines, key cache with bounded refresh, fail closed on key-fetch failure, `iap_audience` config required; identity no longer depends on the lock-down, which stays required. Status: accepted (A21, D-10).
+- ADR-31: Web client MVP is one stdlib-served page, same origin, strict CSP, custom-header CSRF defence. Status: accepted (A21).
+- ADR-32: The hosted service shares the Anthropic workspace and key with the live eval (8.2). Status: accepted (A21); the human's choice for the small-group phase.
+- ADR-33: Zero fixed monthly infrastructure cost is a design constraint; components with a fixed charge are out of scope and flagged (10.3). Status: accepted (A21; A20).
 
 ## 12. Web client (H6) and expansion proposals (A20 item 8)
 
@@ -333,25 +342,25 @@ The earlier tiers T1-T5 were suggested by Claude Opus outside the loop; their te
 
 ## 13. Code scope and risk per increment (estimates; nothing written)
 
-Ordered, each small, each ships its tests, each leaves the default (local, `hosted` off) behaviour unchanged. QA owns TEST_PLAN.md rows.
+Build order H0 to H7 (A21). H1 calls the H7 verifier, so the two are developed together and H1 is not merged without it; each increment is small, each ships its tests, each leaves the default (local, `hosted` off) behaviour unchanged. QA owns TEST_PLAN.md rows.
 
 | Inc | Content | Files and lines (est.) | Risk |
 |---|---|---|---|
 | H0 | A18 increment: `memory_backend: none`, `trace_sink: stdout`, `mcp: off`, bound `Tracer.records`, Dockerfile hosted env | per PROPOSAL section 5 about 85 lines, plus `trace.py` list bound (5) | Low: a missed None guard gives a 500; default path untouched |
-| H1 | Hosted switch and IAP identity: read email from header, JWT-email fallback and unsigned cross-checks, 401 path, minimal `/health`, `user` in traces, CSRF header rule. No token code | `identity.py` about 40, `api.py` about 25, `config.py` about 10 | Medium: identity bug is a security bug; fail closed on any missing or malformed header |
+| H1 | Hosted switch and identity plumbing: take the verified email from H7's verifier, unsigned-header must-match rule, 401 path, minimal `/health`, `user` in traces, CSRF header rule, `iap_audience` config. No token code. Build task: update `ALLOWED` in `tests/test_requirements.py` and pin `cryptography` in `requirements.txt` | `identity.py` about 40, `api.py` about 25, `config.py` about 12 | Medium: identity bug is a security bug; fail closed on any missing or malformed JWT |
 | H2 | Server-issued sessions: `POST /session`, `Session.owner`, ownership check, 404 rules, `/session/end` rule, 503 when full | `api.py` about 40, `session.py` 2 | Medium: must keep local client-id mode intact; test both modes |
 | H3 | `limits.py`: sliding window, non-blocking one-at-a-time, UTC daily budget, wired into handler and `Service.chat`, `Reply.cost_usd` recorded | `limits.py` about 60, `api.py` about 20, `config.py` about 6 | Medium: lock and counter races; one lock, injectable clock |
 | H4 | `HOSTED_NOTICE` and `notice` field, README Hosted API section, DEPLOY_LOCAL pointer, hosted Dockerfile env (`PSA_HOSTED=1`, no `/data` volume) | about 15 lines code, docs | Low |
 | H5 | Local container check with `PSA_LLM=mock` and a test identity header (build, run, flow, remove; no push, no cloud) | no product code | Low; D6 cleanup required |
 | H6 | Web page: `GET /`, inline HTML and JS, CSP nonce, notice bar, new-session button | about 170 lines | Low to medium: XSS if a reply is inserted as HTML; tests below |
-| H7 (optional, only if D-10 chooses verification) | ES256 signature verification of `x-goog-iap-jwt-assertion` with key cache | about 50 lines, one pinned dependency | Medium: dependency and key fetch |
+| H7 (in the MVP, A21 D-10) | ES256 verification of `x-goog-iap-jwt-assertion`: `alg`, `kid`, `iss`, `aud`, `exp`/`iat` with 30 s skew, JWK key cache with bounded refresh, fail closed | `jwt_verify.py` about 50 lines, one pinned dependency (`cryptography`) | Medium: dependency and key fetch; tests below need no network |
 
-No prompt, tool, gate, golden-set or eval code changes, so answer quality and the eval gate are untouched and no live run is needed (D10, D12). The full existing suite (1237 passed at the last gate) must stay green. Total new product code about 400 lines plus tests; new dependencies: none (H7 would add one).
+No prompt, tool, gate, golden-set or eval code changes, so answer quality and the eval gate are untouched and no live run is needed (D10, D12). The full existing suite (1237 passed at the last gate) must stay green. Total new product code about 400 lines plus tests; new dependencies: one, `cryptography` (D3, A21).
 
 ## 14. Test plan (mocked: no network, no key, no node, no cloud)
 
 Unit (clock injected, `ScriptedLLM` or `MockPolicyLLM`):
-- U-identity: header `accounts.google.com:Alice@Example.com` -> user `alice@example.com`; prefix missing, wrong prefix, empty, two addresses, over 254 chars, header injection characters -> 401 with identical body; JWT-only request uses the `email` claim; header and JWT email mismatch -> 401 and `identity_mismatch` traced; no header at all -> 401 and zero model calls (`ScriptedLLM.calls`); `/health` open and minimal; hosted off ignores the headers.
+- U-identity: JWTs signed with a locally generated EC P-256 key (test key injected as the key cache, no network): valid -> user is the lowercased `email` claim; bad signature, wrong `aud`, wrong `iss`, expired, `iat` in the future, missing JWT header, `alg` other than ES256 (including `none`), unknown `kid` with key fetch failing, missing or malformed `email` claim -> 401 with identical body and zero model calls (`ScriptedLLM.calls`); unsigned email header alone (no JWT) -> 401; unsigned header present and different from the verified email -> 401 and `identity_mismatch` traced; header matching (prefix `accounts.google.com:`, case-insensitive) -> accepted; key cache: refresh bounded (a burst of unknown-`kid` tokens causes at most one fetch, fake fetcher counts calls); `/health` open and minimal; hosted off ignores the headers.
 - U-owner: A creates a session; B `chat` with A's id gets 404 `session_not_found` with a body identical to a nonexistent id; B `/session/end` on A's id gets the same 404 and A's session still works; email case differences map to one user; hosted `chat` with an unknown client-chosen id gets 404 and creates nothing; a full table gives 503 and evicts nothing; local mode still accepts client ids (regression).
 - U-limits: 30 per minute window with a fake clock (30 pass, the 31st gets 429 and `Retry-After`, passes after the window); one at a time with two threads gives 429 `busy` without waiting; daily budget with `ScriptedLLM` reporting cost (admit until used >= 2.00, then 503 `service_budget_exceeded`, zero further model calls), resets at UTC midnight on the fake clock; refusals cost 0; restart simulation (new `Service`) resets counters (documents section 6).
 - U-notice: `POST /session` response `notice` equals `HOSTED_NOTICE` exactly and the field appears only there; the reply text and gate output are unchanged; the README Hosted API section contains the same string and the sentence mentions the account email (static check).
@@ -363,42 +372,42 @@ E2E (subprocess, mock LLM, `timeout=`): `serve` with `PSA_HOSTED=1`, ephemeral p
 Regression: AC-16, AC-17, AC-18, AC-19 on the default backend; the full suite (1237 passed at the last gate) stays green; mocked eval as a harness check only.
 Not testable offline (human, rollout): AT-1 to AT-6 in section 11.1.
 
-## 15. Hosted sign-off gate (H-D7, raised again after A20)
+## 15. Hosted sign-off gate (H-D7: approved after changes, A21)
 
-Implementation starts only after human approval of this whole document. Until the human records approval:
-- no hosted-mode product code (H0 to H6) is written or merged, no Dockerfile hosted variant is committed;
+The human approved this document (revision 3) after changes in answer A21. Implementation of H0 to H7 may start. Constraints that remain:
+- no GCP project, billing account, OAuth client, secret, registry or other cloud resource is created or touched until the human starts the rollout (D5); the mocked suite is the only test activity before that;
 - PRD.md and DESIGN.md receive only the one-line pointer (section 11.2), nothing else;
-- no GCP project, billing account, OAuth client, secret, registry or other cloud resource is created or touched (D5);
-- no live eval is run (D10, D12); the mocked suite is the only test activity.
-Approval names the decisions in section 16 (or accepts the proposed answers). Any change to sections 3 to 9 is made here first (new ADR), not in code.
+- no live eval is run for this work (D10, D12);
+- any change to sections 3 to 9 is made here first (new ADR), not in code.
 
-Sign-off checklist (human ticks; architect, QA and PM review before):
-- [ ] IAP direct on Cloud Run accepted, with the one-time console setup and custom OAuth client for a project without an organization (ADR-24, 3.2).
-- [ ] Lock-down procedure and AT-1 accepted (3.4).
-- [ ] Identity by header without JWT signature verification accepted, or H7 chosen (ADR-30, D-10).
-- [ ] Service-wide limits (30 per minute, one at a time, 2.00 USD per UTC day) and reset-on-restart consequence accepted (section 6).
-- [ ] Shared Anthropic workspace and its four consequences accepted (8.2).
-- [ ] Notice wording and placement approved (7.1, 7.2).
-- [ ] Live-play switch by env var and new revision accepted (section 9).
-- [ ] 30-day retention in `_Default`, retention-only deletion, email included (7.4).
-- [ ] Cost section seen: zero fixed charges, verified prices, open risks 2 and 4 (section 10, 16).
-- [ ] Web page MVP (12.1) and increments H0 to H6 accepted; expansion proposals P1-P5 noted only.
-- [ ] Written approval recorded in human_directives or an answer id.
+Approval checklist (all items accepted by A21):
+- [x] IAP direct on Cloud Run with the one-time console setup and custom OAuth client (ADR-24, 3.2); External consent screen (D-11).
+- [x] Lock-down procedure and AT-1, AT-2 (3.4).
+- [x] Identity by verified JWT, H7 in the MVP, `cryptography` dependency (ADR-30, D-10).
+- [x] Service-wide limits and reset-on-restart consequence (section 6).
+- [x] Shared Anthropic workspace and its four consequences (8.2).
+- [x] Notice wording and placement (7.1, 7.2).
+- [x] Live-play switch by env var and new revision (section 9).
+- [x] 30-day retention in `_Default`, retention-only deletion, email included (7.4).
+- [x] Cost section: zero fixed charges, verified prices; open risks accepted as listed in the status header.
+- [x] Web page MVP (12.1) and increments H0 to H7; P1-P5 are proposals only, nothing planned (D-12).
 
 ## 16. Risks and decisions
 
 Decisions superseded or closed by A20: D-1 (auth) superseded by IAP; D-2 (user list) dropped; D-3 (org policy) dropped; D-4 (limits) replaced by service-wide limits; D-5 (resets) accepted; D-6 (notice delivery) decided; D-7 (live-play switch) confirmed; D-8 (retention) confirmed; D-9 (workspace limit amount) decided as shared workspace under the existing limit.
 
-Open for the sign-off:
-- D-10 JWT signature verification: not in the MVP (recommended) or optional increment H7 with one dependency.
-- D-11 Accept the Google consent-screen setup (External audience) and its possible warnings (risk 3).
-- D-12 Expansion proposals P1-P5: which, if any, to plan later.
-- D-13 Proceed to implementation (H-D7).
+Decided by A21 (moved out of the open questions):
+- D-10 JWT signature verification: verified in the MVP; H7 is part of the build order; one new pinned dependency `cryptography` (D3). Unsigned email header is not a fallback (3.5, ADR-30). Risk 2 is now a go/no-go check (AT-4), not an open question.
+- D-11 External consent screen accepted; AT-3 uses a real second Gmail account (risk 3 stays as a rollout check).
+- D-12 Expansion proposals P1-P5 remain proposals only; nothing is planned.
+- D-13 Proceed to implementation: approved (section 15).
+
+Open questions: none. Accepted open risks (A21): Cloud Billing budget alert pricing unread (AT-6 billing page check covers it); IAP GA date cited from the Cloud Run release notes (S2).
 
 Risks:
-1. Lock-down drift: an accidental `allUsers` invoker grant would let anyone forge the identity header and spend the budget. Mitigation: AT-1, recorded policy snapshot, service-wide limits, workspace limit, optional H7.
-2. Direct-IAP identity delivery not confirmed: the pages read describe the identity headers and JWT for the load-balancer path; for IAP directly on Cloud Run they say the app should verify `x-goog-iap-jwt-assertion` (aud format for Cloud Run given, S8) and that IAP passes `X-Serverless-Authorization` (S6), but no page read states which headers the container receives or that IAP strips client-sent copies in this mode. If no email reaches the container, identity cannot be derived and the design stops at AT-4; the only Google-documented fallback found (load balancer) breaks the cost rule. Check at rollout before real users.
-3. Consent screen with External audience: whether a personal-account project's consent screen is in "Testing" or "In production" status, any unverified-app warning, any test-user limit or token lifetime, and whether a Gmail user outside the project can sign in without extra steps were not found in the pages read (S5 mentions Google verification for custom branding). Unverified; AT-3 checks it with a real second account.
+1. Lock-down drift: an accidental `allUsers` invoker grant would let anyone reach the container. Identity is signature-verified, so they cannot forge a user and get 401 without a model call. Mitigation: AT-1, recorded policy snapshot, verified JWT (H7), service-wide limits, workspace limit.
+2. Direct-IAP identity delivery (decided by A21 as a go/no-go check): the pages read do not state which headers the container receives with IAP directly on Cloud Run. AT-4 checks that the signed `x-goog-iap-jwt-assertion` reaches the container and verifies with the deployed `aud`. If no identity reaches the container, hosting stops and returns to the human; no load balancer (cost rule).
+3. Consent screen with External audience: whether a personal-account project's consent screen is in "Testing" or "In production" status, any unverified-app warning, any test-user limit or token lifetime, and whether a Gmail user outside the project can sign in without extra steps were not found in the pages read (S5 mentions Google verification for custom branding). Accepted (D-11); AT-3 checks it with a real second Gmail account. If "Testing" status restricts outside users, add them as test users or publish the app; the outcome is recorded in TEST_PLAN at rollout.
 4. Charge for IAP customization: S3 lists "to customize IAP" as a paid Chrome Enterprise Premium capability. The setup in 3.2 appears not to be it (S1, S6 describe it as standard, no charge mentioned), but the boundary is not defined in the pages read. Check that the console shows no purchase step; the billing page after AT-6 is the proof.
 5. Access-list removal delay unmeasured (AT-3).
 6. Counters reset on restart; budgets are soft; shared workspace can be exhausted by either use (8.2).
@@ -412,8 +421,8 @@ Risks:
 
 ## 17. Rollout (paper; every step a human decision point; none executed)
 
-1. Human reviews this document, decides D-10 to D-13, signs off (section 15).
-2. Developer builds H0 to H6; QA runs the mocked suite and H5; architect reviews each increment against this document.
+1. Human approval is recorded (A21, section 15). The human starts the rollout only after H0 to H7 pass the mocked suite and H5.
+2. Developer builds H0 to H7; QA runs the mocked suite and H5; architect reviews each increment against this document.
 3. Human creates a GCP project with a billing budget (alerts), enables Cloud Run, Artifact Registry, Secret Manager, Cloud Logging and the IAP API.
 4. Store the existing Anthropic key in Secret Manager (never in chat or files).
 5. Push the image (human action) to Artifact Registry, record the digest. Deploy with `--no-allow-unauthenticated --iap`, `--max-instances=1`, `--min-instances=0`, small concurrency, 1 vCPU, 512 Mi, timeout above 60 s, key as pinned env secret, env `PSA_HOSTED=1`, `PSA_MEMORY_BACKEND=none`, `PSA_TRACE_SINK=stdout`, `PSA_HOST=0.0.0.0`, `PSA_PORT` matching the platform (all flags verified against `gcloud run deploy --help` on the day). First enablement of IAP through the console (3.2).

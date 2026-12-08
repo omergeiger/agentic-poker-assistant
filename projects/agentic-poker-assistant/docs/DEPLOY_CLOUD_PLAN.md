@@ -5,7 +5,7 @@ account, no cloud resource, no push, no spend. The only thing built is the conta
 (see "Local container check"), and it was removed afterwards. Prices below are approximate list prices recalled from
 public pricing pages and must be re-checked on the day the human picks a target; treat them as order-of-magnitude.
 
-> **Cycle 32 pointer (human A20):** the hosted multi-user design is `DESIGN_HOSTED.md` (revision 2) and it wins wherever it differs from this
+> **Cycle 32 pointer (human A20):** the hosted multi-user design is `DESIGN_HOSTED.md` (revision 3, approved by A21; identity is the signature-verified IAP JWT) and it wins wherever it differs from this
 > baseline. It replaces app-level tokens with Identity-Aware Proxy enabled directly on Cloud Run (no load balancer), sets a zero-fixed-monthly-cost
 > rule, makes the hosted service share the existing Anthropic workspace and key with the live eval, and keeps traces 30 days in the default Cloud Logging bucket.
 > Conflicts with this file: section 3 (Fly.io recommendation), section 4 (separate key), section 8 (authentication, rate limiting at a proxy, `refuse` for shared services),

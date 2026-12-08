@@ -77,7 +77,7 @@ def chat(sid="s1", message="what is a flush draw?"):
 def test_health_shape_and_no_key_material(http):
     status, body = http.call("GET", "/health")
     assert status == 200
-    assert body == {"status": "ok", "model": http.service.cfg.model, "mcp": "down", "tables": "ok",
+    assert body == {"status": "ok", "model": http.service.cfg.model, "mcp": "off", "tables": "ok",
                     "version": __version__, "llm": "mock"}
     assert "sk-ant" not in json.dumps(body) and KEY_NAME not in json.dumps(body)
 

@@ -20,7 +20,8 @@ LLM_MODES = ("live", "mock")
 THINKING_MODES = ("between_tools", "adaptive")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 BETWEEN_TOOLS_EFFORTS = ("low", "medium", "high")
-MEMORY_BACKENDS = ("mcp", "file")
+MEMORY_BACKENDS = ("mcp", "file", "none")
+TRACE_SINKS = ("file", "stdout", "both")
 DEFAULT_LIVE_PLAY_POLICY = "warn"
 KEEP_TURNS = 4   # user turns always kept verbatim by the session bound (DESIGN 4.4)
 
@@ -73,6 +74,7 @@ class Config:
     host: str = "127.0.0.1"
     port: int = 8787
     session_ttl_s: float = 3600.0
+    trace_sink: str = "file"                            # file | stdout | both (DESIGN_HOSTED 7.5)
     live_play_policy: str = DEFAULT_LIVE_PLAY_POLICY   # refuse | warn (A15); the eval harness always uses refuse
 
 
@@ -92,7 +94,7 @@ _ENV = {
     "session_max_turns": ("PSA_SESSION_MAX_TURNS", int), "session_max_chars": ("PSA_SESSION_MAX_CHARS", int),
     "memory_backend": ("PSA_MEMORY_BACKEND", str), "mcp_command": ("PSA_MCP_COMMAND", str),
     "mcp_args": ("PSA_MCP_ARGS", None), "mcp_call_timeout_s": ("PSA_MCP_TIMEOUT_S", float),
-    "host": ("PSA_HOST", str), "port": ("PSA_PORT", int), "session_ttl_s": ("PSA_SESSION_TTL_S", float),
+    "trace_sink": ("PSA_TRACE_SINK", str), "host": ("PSA_HOST", str), "port": ("PSA_PORT", int), "session_ttl_s": ("PSA_SESSION_TTL_S", float),
 }
 _PRICE_ENV = {"input_per_mtok": "PSA_PRICE_INPUT_PER_MTOK", "output_per_mtok": "PSA_PRICE_OUTPUT_PER_MTOK",
               "cache_read_mult": "PSA_PRICE_CACHE_READ_MULT", "cache_write_mult": "PSA_PRICE_CACHE_WRITE_MULT"}
@@ -164,6 +166,8 @@ def validate(cfg: Config) -> None:
         raise ConfigError(f"memory_backend must be one of {MEMORY_BACKENDS}")
     if cfg.memory_backend == "mcp" and not cfg.mcp_command.strip():
         raise ConfigError("mcp_command must not be empty while memory_backend is mcp")
+    if cfg.trace_sink not in TRACE_SINKS:
+        raise ConfigError(f"trace_sink must be one of {TRACE_SINKS}")
     if not cfg.model.strip():
         raise ConfigError("model must not be empty")
     if cfg.llm_mode not in LLM_MODES:

@@ -278,14 +278,15 @@ class MemoryStore:
         return getattr(self.graph, "degraded_reason", None)
 
     def mcp_status(self) -> str:
-        """`up`, `degraded` or `down` for `/health` (DESIGN 4.3). Never connects: `up` is an MCP-backed store that has not
+        """`up`, `degraded`, `down` or `off` for `/health` (DESIGN 4.3). Never connects: `up` is an MCP-backed store that has not
         failed (the connection is lazy), `degraded` means the JSONL fallback is serving after an MCP failure, `down` is a
-        file-only store or a store whose last operation failed even on the JSONL file."""
+        store whose last operation failed even on the JSONL file, `off` is a working file-only store (MCP is not
+        configured; the `none` backend has no store and `Service.health` reports `off` itself)."""
         if self._store_failed:
             return "down"
         if self.memory_degraded:
             return "degraded"
-        return "up" if isinstance(self.graph, FallbackGraphStore) else "down"
+        return "up" if isinstance(self.graph, FallbackGraphStore) else "off"
 
     def close(self) -> None:
         """Release the store's resources (stops the MCP server process). Safe to call repeatedly."""
@@ -424,10 +425,14 @@ def tracer_sink(tracer, session: str = "memory", trace_id: str = "mcp") -> Calla
     return lambda event, **fields: tracer.record(session, trace_id, event, **fields)
 
 
-def open_memory(cfg, on_event: Callable[..., None] | None = None, today: Callable[[], str] | None = None) -> MemoryStore:
+def open_memory(cfg, on_event: Callable[..., None] | None = None,
+                today: Callable[[], str] | None = None) -> MemoryStore | None:
     """The post-session store chosen by config (`memory_backend`): `file` is the JSONL file alone; `mcp` is the Memory MCP
     server over stdio (one connection, opened on first use, closed by `MemoryStore.close()` or at exit) with the same
-    JSONL file as the fallback. Nothing connects here, so a missing server shows up as `memory_degraded` on first use."""
+    JSONL file as the fallback. Nothing connects here, so a missing server shows up as `memory_degraded` on first use.
+    `none` returns None: no store, no file, no MCP client (the module is not even imported)."""
+    if cfg.memory_backend == "none":
+        return None
     fallback = FileGraphStore(cfg.memory_file)
     day = today or (lambda: date.today().isoformat())
     if cfg.memory_backend == "file":

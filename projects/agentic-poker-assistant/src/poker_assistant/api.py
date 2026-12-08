@@ -67,15 +67,15 @@ class Service:
             self.llm_status = "live"
         if self.llm_status != "no_key":
             self.agent = build_agent(cfg, llm=llm, env=env, secrets_file=secrets_file)
-        tracer = self.agent.tracer if self.agent else Tracer(cfg.trace_dir)
-        self.memory: MemoryStore = open_memory(cfg, tracer_sink(tracer))      # exactly once per process
+        tracer = self.agent.tracer if self.agent else Tracer(cfg.trace_dir, sink=cfg.trace_sink)
+        self.memory: MemoryStore | None = open_memory(cfg, tracer_sink(tracer))      # exactly once per process
         if self.agent:
             self.agent.memory = self.memory
 
     # -- helpers ------------------------------------------------------------------------------------------------------
 
     def _notice(self) -> None:
-        if self.memory.memory_degraded and "mcp" not in self._said:
+        if self.memory is not None and self.memory.memory_degraded and "mcp" not in self._said:
             self._said.add("mcp")
             print(MCP_DEGRADED_NOTICE, file=self._err, flush=True)
 
@@ -110,7 +110,7 @@ class Service:
     def health(self) -> Response:
         with self.lock:
             tables = self._tables_status()
-            mcp = self.memory.mcp_status()
+            mcp = self.memory.mcp_status() if self.memory is not None else "off"
         return 200, {"status": "ok" if tables == "ok" else "degraded", "model": self.cfg.model, "mcp": mcp,
                      "tables": tables, "version": __version__, "llm": self.llm_status}
 
@@ -137,6 +137,8 @@ class Service:
         return 200, {"reply": reply.text, "trace_id": reply.trace_id, "behavior": reply.behavior, "degraded": reply.degraded}
 
     def get_memory(self) -> Response:
+        if self.memory is None:
+            return 200, {"memory": "disabled"}
         with self.lock:
             try:
                 view = self.memory.view()
@@ -147,6 +149,8 @@ class Service:
         return 200, view
 
     def wipe_memory(self) -> Response:
+        if self.memory is None:                                       # nothing is persisted, so nothing to erase
+            return 200, {"wiped": True}
         with self.lock:
             try:
                 result = self.memory.wipe()
@@ -183,7 +187,8 @@ class Service:
                 for sid in list(self.sessions):
                     self._drop(sid)
             finally:
-                self.memory.close()
+                if self.memory is not None:
+                    self.memory.close()
 
 
 class Handler(BaseHTTPRequestHandler):

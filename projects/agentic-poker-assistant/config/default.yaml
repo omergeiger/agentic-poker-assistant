@@ -39,7 +39,8 @@ memory_max_hands: 3
 session_max_turns: 12
 session_max_chars: 16000
 # Post-session store (DESIGN 4.3, ADR-17): 'mcp' = the Memory MCP server over stdio, with the JSONL file at memory_file
-# as the fallback when it fails; 'file' = the JSONL file only. Paths in mcp_args are relative to the project root.
+# as the fallback when it fails; 'file' = the JSONL file only; 'none' = no persistent memory (hosted: preferences
+# live in the session only, no MCP connection, no file). Paths in mcp_args are relative to the project root.
 memory_backend: mcp
 mcp_command: node
 mcp_args: [mcp/node_modules/@modelcontextprotocol/server-memory/dist/index.js]
@@ -48,3 +49,6 @@ mcp_call_timeout_s: 10
 host: 127.0.0.1
 port: 8787
 session_ttl_s: 3600
+# Trace sink (DESIGN_HOSTED 7.5): 'file' = <trace_dir>/YYYY-MM-DD.jsonl; 'stdout' = one JSON line per record on stdout
+# (container platforms collect it); 'both'. Env: PSA_TRACE_SINK.
+trace_sink: file

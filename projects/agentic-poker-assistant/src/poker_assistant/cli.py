@@ -64,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
 class Runtime:
     """Agent, tracer and the one memory store of this process, plus the once-only notices."""
 
-    def __init__(self, cfg: Config, agent: Agent, memory: MemoryStore, err: TextIO):
+    def __init__(self, cfg: Config, agent: Agent, memory: MemoryStore | None, err: TextIO):
         self.cfg, self.agent, self.memory, self._err = cfg, agent, memory, err
         self._said: set[str] = set()
         self._closed = False
@@ -81,7 +81,7 @@ class Runtime:
 
     def notice_once(self, session: Session | None = None) -> None:
         """Say each memory notice at most once for the process (stderr, so reply text on stdout stays clean)."""
-        if self.memory.memory_degraded and "mcp" not in self._said:
+        if self.memory is not None and self.memory.memory_degraded and "mcp" not in self._said:
             self._said.add("mcp")
             print(MCP_DEGRADED_NOTICE, file=self._err)
         if session is not None and session.memory_degraded and "session" not in self._said:
@@ -92,7 +92,8 @@ class Runtime:
         """Stop the memory server (idempotent). Called on every exit path."""
         if not self._closed:
             self._closed = True
-            self.memory.close()
+            if self.memory is not None:
+                self.memory.close()
 
     def finish(self, session: Session) -> None:
         """Save memory at the end of a session, never raising."""
@@ -129,7 +130,13 @@ def _trace_of(agent: Agent, reply: Reply | None) -> list[dict]:
     return [r for r in agent.tracer.records if r.get("trace_id") == reply.trace_id]
 
 
+MEMORY_DISABLED = "Persistent memory is disabled (memory_backend: none); preferences last for this session only."
+
+
 def _view_memory(rt: Runtime, out: TextIO, err: TextIO) -> bool:
+    if rt.memory is None:
+        print(MEMORY_DISABLED, file=out)
+        return True
     try:
         view = rt.agent.view_memory()
     except MemoryStoreError as e:
@@ -142,6 +149,9 @@ def _view_memory(rt: Runtime, out: TextIO, err: TextIO) -> bool:
 
 
 def _wipe_memory(rt: Runtime, session: Session, out: TextIO, err: TextIO) -> bool:
+    if rt.memory is None:
+        print(MEMORY_DISABLED, file=out)
+        return True
     try:
         result = rt.agent.wipe_memory(session)
     except MemoryStoreError as e:
@@ -193,6 +203,8 @@ def run_chat(rt: Runtime, stdin: TextIO, out: TextIO, err: TextIO) -> int:
                     _view_memory(rt, out, err)
                 elif cmd == "/trace":
                     print(render_trace(_trace_of(rt.agent, last)), file=out)
+                elif cmd == "/wipe" and rt.memory is None:       # nothing to erase: no confirmation question
+                    _wipe_memory(rt, session, out, err)
                 elif cmd == "/wipe":
                     print("Erase all saved memory? Type y to confirm: ", end="", file=out, flush=True)
                     answer = stdin.readline().strip().lower()
@@ -223,7 +235,7 @@ def run_ask(rt: Runtime, question: str, out: TextIO, err: TextIO) -> int:
 
 
 def run_wipe(rt: Runtime, yes: bool, stdin: TextIO, out: TextIO, err: TextIO) -> int:
-    if not yes:
+    if not yes and rt.memory is not None:
         print("Erase all saved memory? Type y to confirm: ", end="", file=out, flush=True)
         if stdin.readline().strip().lower() != "y":
             print("Wipe cancelled.", file=out)
