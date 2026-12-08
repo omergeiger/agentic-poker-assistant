@@ -1,22 +1,23 @@
 ## Last Updated
-2026-12-08T05:44:19Z
+2026-12-08T05:47:57Z
 
 ## Current Phase
 Cloud-Plan
 
 ## What We Did This Cycle
-- devops-engineer finalized DEPLOY_LOCAL.md (new live_play_policy switching section, secrets notes); README, .env.example, .gitignore consistent.
-- qa-engineer independent rerun: smoke PASS (server stopped, port 8787 free), mocked suite 1237/1237, docs match code, eval harness forces live_play_policy=refuse (harness.py:276), no secrets in tree.
-- Deploy-Local DoD met with evidence; phase advanced to Cloud-Plan.
-- Acknowledged directives: A16, A17, A15, D1, D2, D3, D4, D5, D6, D9, D10, D12
+- devops-engineer wrote docs/DEPLOY_CLOUD_PLAN.md (Fly.io vs Cloud Run vs AWS App Runner/ECS; recommends Fly.io, Cloud Run runner-up), the Dockerfile and .dockerignore. Docker was installed: image built (328 MB), run with mocked LLM, /health 200, non-root, no key in env; container and image removed, port free.
+- architect reviewed the plan against DESIGN: approved, with two small wording fixes (four spend layers; PSA_HOST note).
+- Cloud-Plan DoD met with evidence; per A17, phase is not set to Done and the loop blocks for human review of the cloud plan.
+- Acknowledged directives: A17, A16, A15, D1, D2, D3, D4, D5, D6, D9, D10, D12
 
 ## Key Decisions
-- Deploy-Local passes; advance to Cloud-Plan per A17 without stopping.
-- No further live eval runs (A16).
-- Per A17, DEPLOY_CLOUD_PLAN.md compares 2-3 targets and recommends one; no cloud resources, accounts or spend (D5). Docker build optional.
+- Recommend Fly.io (single machine plus volume suits the single-writer file memory and in-process sessions); Cloud Run is the runner-up. Human chooses.
+- API has no auth: platform auth or proxy is mandatory before any public exposure; optional bearer-token check is an iteration 2 developer item.
+- For a public service set PSA_LIVE_PLAY_POLICY=refuse; the eval harness forces refuse regardless.
+- D5 respected: no cloud resources, accounts or spend.
 
 ## Next Action
-devops-engineer writes docs/DEPLOY_CLOUD_PLAN.md (compare e.g. Fly.io, Google Cloud Run, AWS App Runner/ECS: cost, key and secret handling, spend cap, tradeoffs, recommendation) and the Dockerfile (build locally only if Docker is installed; otherwise record that). Then architect reviews. When the Cloud-Plan DoD passes, append "## Loop Signal: block - awaiting human review of cloud plan" (do not set Done).
+Human reviews docs/DEPLOY_CLOUD_PLAN.md and Dockerfile, then chooses a cloud target (and says whether to set Done or request changes).
 
 ## Team State
 Phase gates:
@@ -29,16 +30,18 @@ Doc maturity (none / draft / reviewed / final):
 - TEST_PLAN.md: reviewed
 - EVAL_REPORT.md: reviewed (runs 1-7 plus A16 re-score)
 - DEPLOY_LOCAL.md: final
-- DEPLOY_CLOUD_PLAN.md: none
+- DEPLOY_CLOUD_PLAN.md: reviewed
 - golden_set.yaml: reviewed (50 items, locked by A13)
 
 Build increments (todo / in-progress / reviewed / done):
 1-8: done
 
-Tests (mocked): unit+integration+e2e 1237/1237; smoke PASS (rerun cycle 28).
+Tests (mocked): unit+integration+e2e 1237/1237; smoke PASS (rerun cycle 28). Docker build and mock-run check PASS (cycle 29).
 Last eval (live run 7, re-scored under A16): overall 100, all categories 100; delivered untraceable 0, draft untraceable 1 (tracked); cost $0.5389; cumulative live spend $3.5941 of $5.00 (remaining $1.4059).
 ANTHROPIC_API_KEY available: yes via the secrets file (loader check only; value never read)
-Blockers: none. Changes uncommitted; the loop owns git sync.
+Blockers: awaiting human review of cloud plan (A17). Changes uncommitted; the loop owns git sync.
 
 ## Open Questions
 (none)
+
+## Loop Signal: block - awaiting human review of cloud plan
