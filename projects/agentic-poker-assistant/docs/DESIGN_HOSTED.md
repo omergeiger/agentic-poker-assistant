@@ -357,6 +357,10 @@ Build order H0 to H7 (A21). H1 calls the H7 verifier, so the two are developed t
 
 No prompt, tool, gate, golden-set or eval code changes, so answer quality and the eval gate are untouched and no live run is needed (D10, D12). The full existing suite (1237 passed at the last gate) must stay green. Total new product code about 400 lines plus tests; new dependencies: one, `cryptography` (D3, A21).
 
+### 13.1 Increment status
+
+- H1 + H7 (architect review, cycle 34): APPROVED against revision 3, no deviations. Mocked tests run: 68 passed (`test_hosted_h1.py`, `test_hosted_h0_qa.py`, `test_requirements.py`). H1 still accepts client-chosen session ids on hosted `/chat`; that is the design's split (server-issued sessions, `POST /session` and ownership are H2). Non-blocking follow-ups, to fold into H2 or the next touch: (a) `jwt_verify.py` `_key`: a malformed JWK with bad base64 raises `JwtError` (not caught by the per-key `except`), so the outer handler drops the whole fetched set; catch `JwtError` per key. (b) `exp`/`iat` accept NaN/Infinity (Python `json` allows them); reject non-finite values (only Google-signed tokens reach this check, so low risk). (c) `identity_mismatch` is traced outside the lock, so its record can carry another caller's `user` while that caller's question runs; pass the field explicitly or trace under the lock. (d) `iap_audience` is not format-checked; consider requiring the `/projects/` prefix at startup. (e) The first failed key fetch blocks a retry for 5 minutes (per design); the AT-4 rollout check will show it.
+
 ## 14. Test plan (mocked: no network, no key, no node, no cloud)
 
 Unit (clock injected, `ScriptedLLM` or `MockPolicyLLM`):

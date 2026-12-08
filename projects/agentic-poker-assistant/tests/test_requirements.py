@@ -5,7 +5,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ALLOWED = {"pyyaml", "pytest", "anthropic", "mcp"}   # DESIGN section 6 (anthropic and mcp arrive in increments 3 and 6)
+ALLOWED = {"pyyaml", "pytest", "anthropic", "mcp", "cryptography"}   # DESIGN section 6 (anthropic and mcp arrive in increments 3 and 6)
 
 
 def test_requirements_only_listed_packages_and_pinned():

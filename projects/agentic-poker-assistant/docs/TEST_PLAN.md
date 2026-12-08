@@ -505,3 +505,26 @@ Gate verdict logic (`scoring.summarize`): conditions are overall >= 85%, each an
 Rescore helper (`python -m poker_assistant.evalkit.rescore --traces <day>.jsonl --stored <stored_scores>.json --run-id <id> --out <new>.json`): no model call, no key, no spend, ledger untouched. Reads per-ask `question_end` records, applies the rule, prints and writes the re-scored summary; exit 0 on PASS, 1 on BLOCK, 2 on refusal to overwrite. Its output is labelled a re-score; it cannot satisfy the live-run requirement by itself and does not judge the live cost condition. QA checks: the trace file holds that run only; every stored item id exists in the traces.
 
 Traceability: FR-36, AC-5, AC-34 gain the A16-1 and A16-2 rows. Evidence to re-run in Verify (key unset): `tests/test_eval_harness.py tests/test_scoring.py tests/test_rescore_a16.py`, then the full suite.
+
+## 19. Hosted build, increment H0 gate (cycle 34; mocked only, no key, no live call, no cloud)
+
+Source: DESIGN_HOSTED.md revision 3, sections 11.1 and 14 (U-memory-none, U-stdout). Test files: `tests/test_hosted_h0.py` (developer, 20 tests) and `tests/test_hosted_h0_qa.py` (QA, 3 tests added this cycle: real HTTP, file-backend, full-flow stdout).
+
+Evidence: `PSA_LLM=mock .venv/bin/python -m pytest -q` -> **1260 passed** before the QA additions; `.venv/bin/python -m pytest tests -q` -> **1263 passed, 0 failed** after (key unset, nothing started left running).
+
+| AC | Requirement (DESIGN_HOSTED 11.1) | Tests | Result |
+|---|---|---|---|
+| AC-18b | `none` or `file`: no MCP connection, no node process | `test_open_memory_none_returns_none_and_builds_no_client` (MCPClient and Popen patched to fail); `test_api_no_memory_process_or_client_with_none`; `test_ac18b_file_backend_opens_no_mcp_and_no_process` (QA, file backend, Popen patched to fail, chat 200) | PASS |
+| AC-38 | `none`: `GET /memory` 200 `memory: disabled`; `DELETE /memory` 200; CLI `/memory` and `/wipe` say disabled and exit 0; no unavailable notice; no memory file | `test_api_memory_routes_with_none` (Service, err buffer empty, no data dir); `test_ac38_over_real_http_memory_wipe_health_with_none` (QA, real HTTP on port 0, shut down in `finally`); `test_cli_memory_and_wipe_say_disabled_and_exit_zero`; `test_cli_chat_commands_with_none`; `test_e2e_chat_with_none_backend_creates_no_data_and_prints_json_traces` (subprocess, timeout 60); `test_api_no_key_live_mode_with_none_backend` | PASS |
+| `/health` mcp `off` | `none` and `file` give `mcp: off`; `up/degraded/down` unchanged | `test_api_health_mcp_off_for_none_and_file`; `test_ac38_over_real_http...` (over HTTP); `tests/test_mcp_status.py` (unchanged, `file` backend off) | PASS |
+| AC-39 | `none`: a preference applies in the session, absent from a new one | `test_agent_without_store_keeps_preferences_in_session_only`; `test_api_preference_lives_in_session_only` | PASS |
+| AC-45 (H0 part) | `trace_sink: stdout`: one valid JSON line per record, redacted, no file; no Authorization, cookie or key in stdout or stderr | `test_stdout_sink_one_json_line_per_record_redacted_no_file`; `test_both_sink_writes_stdout_and_file`; `test_file_sink_prints_nothing`; `test_trace_sink_values_and_env_override`; `test_invalid_sink_rejected`; `test_build_agent_uses_the_configured_sink`; `test_ac45_stdout_sink_full_flow_no_secret_cookie_or_authorization` (QA, full chat and end flow, key-shaped and Authorization/Cookie text in the question, both streams captured) | PASS (H0 part) |
+| NFR bounded tracer | `Tracer.records` bounded, newest kept | `test_records_are_bounded_and_keep_the_newest` (`MAX_RECORDS` + 50 records) | PASS |
+| Config | `memory_backend: none` accepted, env override, empty `mcp_command` allowed, unknown backend and sink rejected, default unchanged | `test_default_backend_and_sink_unchanged`, `test_none_backend_from_env_and_empty_mcp_command_allowed`, `test_unknown_backend_and_sink_rejected` | PASS |
+
+Open items, not H0 (deferred to later increments, tracked here so they are not forgotten):
+- AC-45 `user` field in each trace line: needs the identity from H1/H7; the H0 stdout tests do not assert it.
+- Dockerfile hosted env: `PSA_MEMORY_BACKEND=none` and `PSA_TRACE_SINK=stdout` are present (read, lines 29-30); no test asserts them. Suggested: a static test in H4/H5 (developer or QA, tests-only). H5 runs the real container check.
+- AC-46 and AT-1 to AT-6 are H5 and rollout items; not run.
+
+Gate verdict H0: PASS (mocked). No live eval was needed or run (DESIGN_HOSTED 13, D10).

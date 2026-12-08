@@ -76,6 +76,19 @@ class Config:
     session_ttl_s: float = 3600.0
     trace_sink: str = "file"                            # file | stdout | both (DESIGN_HOSTED 7.5)
     live_play_policy: str = DEFAULT_LIVE_PLAY_POLICY   # refuse | warn (A15); the eval harness always uses refuse
+    hosted: bool = False                                # DESIGN_HOSTED: identity from the verified IAP JWT, CSRF header rule
+    iap_audience: str = ""                              # `/projects/NUM/locations/REGION/services/NAME`; required when hosted
+
+
+def _bool(raw) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    text = str(raw).strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text in ("0", "false", "no", "off", ""):
+        return False
+    raise ValueError(raw)
 
 
 # key -> (env var, caster)
@@ -95,6 +108,7 @@ _ENV = {
     "memory_backend": ("PSA_MEMORY_BACKEND", str), "mcp_command": ("PSA_MCP_COMMAND", str),
     "mcp_args": ("PSA_MCP_ARGS", None), "mcp_call_timeout_s": ("PSA_MCP_TIMEOUT_S", float),
     "trace_sink": ("PSA_TRACE_SINK", str), "host": ("PSA_HOST", str), "port": ("PSA_PORT", int), "session_ttl_s": ("PSA_SESSION_TTL_S", float),
+    "hosted": ("PSA_HOSTED", _bool), "iap_audience": ("PSA_IAP_AUDIENCE", str),
 }
 _PRICE_ENV = {"input_per_mtok": "PSA_PRICE_INPUT_PER_MTOK", "output_per_mtok": "PSA_PRICE_OUTPUT_PER_MTOK",
               "cache_read_mult": "PSA_PRICE_CACHE_READ_MULT", "cache_write_mult": "PSA_PRICE_CACHE_WRITE_MULT"}
@@ -166,6 +180,8 @@ def validate(cfg: Config) -> None:
         raise ConfigError(f"memory_backend must be one of {MEMORY_BACKENDS}")
     if cfg.memory_backend == "mcp" and not cfg.mcp_command.strip():
         raise ConfigError("mcp_command must not be empty while memory_backend is mcp")
+    if cfg.hosted and not cfg.iap_audience.strip():
+        raise ConfigError("iap_audience (PSA_IAP_AUDIENCE) must be set while hosted is on")
     if cfg.trace_sink not in TRACE_SINKS:
         raise ConfigError(f"trace_sink must be one of {TRACE_SINKS}")
     if not cfg.model.strip():

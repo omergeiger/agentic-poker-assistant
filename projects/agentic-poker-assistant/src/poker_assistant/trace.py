@@ -48,12 +48,15 @@ class Tracer:
         self._stdout = sink in ("stdout", "both")
         self._secret, self._now = secret, now
         self.records: deque[dict] = deque(maxlen=max_records)
+        self.user: str | None = None      # hosted: the verified caller email, set by the service while it serves that caller
 
     def record(self, session: str, trace_id: str, rtype: str, step: int = 0, **fields: Any) -> dict:
         now = self._now()
         rec = {"ts": now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z", "session": session,
                "trace_id": trace_id, "step": step, "type": rtype, "tool": None, "args": None, "result": None,
                "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0, "latency_ms": 0, "verdict": None}
+        if self.user is not None:
+            rec["user"] = self.user
         rec.update(fields)
         rec = redact(rec, self._secret)
         self.records.append(rec)

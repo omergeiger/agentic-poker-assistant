@@ -52,3 +52,8 @@ session_ttl_s: 3600
 # Trace sink (DESIGN_HOSTED 7.5): 'file' = <trace_dir>/YYYY-MM-DD.jsonl; 'stdout' = one JSON line per record on stdout
 # (container platforms collect it); 'both'. Env: PSA_TRACE_SINK.
 trace_sink: file
+# Hosted mode (DESIGN_HOSTED 3.5): when true every route except /health needs a signature-verified IAP JWT whose `aud` equals
+# iap_audience (non-secret, `/projects/PROJECT_NUMBER/locations/REGION/services/SERVICE_NAME`; required when hosted).
+# Env: PSA_HOSTED, PSA_IAP_AUDIENCE.
+hosted: false
+iap_audience: ""

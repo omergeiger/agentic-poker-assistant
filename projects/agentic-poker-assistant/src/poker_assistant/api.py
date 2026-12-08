@@ -23,6 +23,8 @@ from typing import Callable, Mapping, TextIO
 from . import __version__
 from .agent import Agent, build_agent
 from .config import Config
+from .identity import verified_email
+from .jwt_verify import JwtVerifier
 from .llm import MockPolicyLLM
 from .memory import MemoryStore, MemoryStoreError, open_memory, tracer_sink
 from .secrets import DEFAULT_SECRETS_FILE, NO_KEY_MESSAGE, NoApiKeyError, load_api_key
@@ -38,6 +40,7 @@ MCP_DEGRADED_NOTICE = "Note: memory server unavailable, using the local memory f
 SESSION_ONLY_NOTICE = "Note: persistent memory is unavailable, this session's memory will not be saved."
 
 Response = tuple[int, dict]
+UNAUTHENTICATED: Response = (401, {"error": {"code": "unauthenticated", "message": "authentication required"}})   # one body for every cause
 
 
 def error_body(code: str, message: str, **extra) -> dict:
@@ -49,8 +52,9 @@ class Service:
 
     def __init__(self, cfg: Config, llm=None, env: Mapping[str, str] | None = None,
                  secrets_file: Path = DEFAULT_SECRETS_FILE, err: TextIO | None = None,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, verifier: JwtVerifier | None = None):
         self.cfg, self._err, self._clock = cfg, err or sys.stderr, clock
+        self.verifier = (verifier or JwtVerifier(cfg.iap_audience)) if cfg.hosted else None   # hosted: identity is mandatory
         self.lock = threading.RLock()
         self.sessions: dict[str, Session] = {}
         self._touched: dict[str, float] = {}
@@ -67,7 +71,7 @@ class Service:
             self.llm_status = "live"
         if self.llm_status != "no_key":
             self.agent = build_agent(cfg, llm=llm, env=env, secrets_file=secrets_file)
-        tracer = self.agent.tracer if self.agent else Tracer(cfg.trace_dir, sink=cfg.trace_sink)
+        tracer = self.tracer = self.agent.tracer if self.agent else Tracer(cfg.trace_dir, sink=cfg.trace_sink)
         self.memory: MemoryStore | None = open_memory(cfg, tracer_sink(tracer))      # exactly once per process
         if self.agent:
             self.agent.memory = self.memory
@@ -107,14 +111,26 @@ class Service:
 
     # -- routes -------------------------------------------------------------------------------------------------------
 
+    def authenticate(self, headers) -> str | None:
+        """Hosted: the verified caller email, or None (the handler answers 401). Local mode: always None, headers ignored."""
+        if self.verifier is None:
+            return None
+        def mismatch() -> None:
+            self.tracer.record("-", "auth-" + uuid.uuid4().hex[:12], "identity_mismatch")
+        return verified_email(headers, self.verifier, mismatch)
+
     def health(self) -> Response:
         with self.lock:
             tables = self._tables_status()
             mcp = self.memory.mcp_status() if self.memory is not None else "off"
+        if self.cfg.hosted:                                           # behind IAP: status only, nothing about the deployment
+            return 200, {"status": "ok" if tables == "ok" else "degraded"}
         return 200, {"status": "ok" if tables == "ok" else "degraded", "model": self.cfg.model, "mcp": mcp,
                      "tables": tables, "version": __version__, "llm": self.llm_status}
 
-    def chat(self, body: object) -> Response:
+    def chat(self, body: object, user: str | None = None) -> Response:
+        if self.cfg.hosted and user is None:                          # defence in depth: never serve a caller without identity
+            return UNAUTHENTICATED
         if not isinstance(body, dict):
             return 400, error_body("bad_request", "body must be a JSON object with session_id and message")
         sid, message = body.get("session_id"), body.get("message")
@@ -127,12 +143,15 @@ class Service:
         if self.agent is None:
             return 503, error_body("no_api_key", NO_KEY_MESSAGE)
         with self.lock:
+            self.tracer.user = user                                   # one caller at a time under the lock: traces carry `user`
             try:
                 reply = self.agent.ask(self._session(sid), message)
             except Exception as e:  # noqa: BLE001 - FR-35: generic message plus a trace id, never a stack trace
                 trace_id = "e-" + uuid.uuid4().hex[:12]
                 self.agent.tracer.record(sid, trace_id, "error", error=type(e).__name__)
                 return 500, error_body("internal_error", "unexpected error, see the trace", trace_id=trace_id)
+            finally:
+                self.tracer.user = None
             self._notice()
         return 200, {"reply": reply.text, "trace_id": reply.trace_id, "behavior": reply.behavior, "degraded": reply.degraded}
 
@@ -207,6 +226,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _csrf_ok(self) -> bool:
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        return ctype == "application/json" and self.headers.get("X-PSA-Client") == "web"
+
     def _read_json(self) -> tuple[object, Response | None]:
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -221,6 +244,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self, method: str) -> Response:
         path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        user = None
+        if self.service.cfg.hosted and not (method == "GET" and path == "/health"):
+            if method == "POST" and not self._csrf_ok():                      # DESIGN_HOSTED 5.4, before identity (step 1)
+                return 400, error_body("bad_request", "POST needs Content-Type application/json and X-PSA-Client: web")
+            user = self.service.authenticate(self.headers)
+            if user is None:
+                return UNAUTHENTICATED
         table = {("GET", "/health"): self.service.health, ("GET", "/memory"): self.service.get_memory,
                  ("DELETE", "/memory"): self.service.wipe_memory}
         if (method, path) in table:
@@ -229,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
             body, bad = self._read_json()
             if bad:
                 return bad
-            return self.service.chat(body) if path == "/chat" else self.service.end_session(body)
+            return self.service.chat(body, user) if path == "/chat" else self.service.end_session(body)
         if path in ("/health", "/chat", "/memory", "/session/end"):
             return 405, error_body("method_not_allowed", f"{method} is not allowed on {path}")
         return 404, error_body("not_found", f"no such route: {path}")
