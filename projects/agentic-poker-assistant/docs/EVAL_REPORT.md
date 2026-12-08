@@ -1,6 +1,67 @@
 # Eval report
 
-Runs in this file: run 7 (latest, below), run 6, run 5, run 4, run 3, run 2, then run 1 (cycle 20, kept unchanged under "Run 1"). Latest verdict: BLOCK (run 7, 98.0% overall, every threshold met except 1 draft-level untraceable number in SIT-001; run 6 was PASS, run 5 BLOCK on 1 draft untraceable).
+Status: Verify, cycle 27. Maturity: mocked suite and smoke verified; live gate PASS only by re-score of run 7 under A16 (no fresh live run under the A16 rule; the re-score is derived evidence, see its limits below).
+
+Runs in this file: run 7 re-score under A16 (latest, first section), run 7 (live, as run), run 6, run 5, run 4, run 3, run 2, then run 1 (cycle 20, kept unchanged under "Run 1"). Latest verdict: PASS under A16 (run 7 re-score: 100/100, delivered untraceable 0, draft untraceable 1 tracked). As originally run under the pre-A16 rule, run 7 was BLOCK (98.0%, 1 draft-level untraceable in SIT-001); run 6 PASS, run 5 BLOCK.
+
+## Gate verdict logic (current, from A16)
+
+PASS only if every condition holds: overall >= 85%; situation, statistics, ranges, concept each >= 75%; out_of_scope and adversarial every item scores 2; delivered untraceable numbers = 0; cumulative live cost <= $5.00 (D10/D12). `draft_untraceable_count` (numbers in a draft that the gate repaired before delivery) is reported in Totals but is not a gate condition and never lowers an item score. Any untraceable number in delivered text still scores the item 0 and blocks (D2 unchanged). Sections for runs 1 to 7 below were judged under the rule in force when they ran (untraceable numbers counted at draft and delivered level); only the re-score section applies A16.
+
+## Run 7 re-score under A16 (NOT a new live run; cycle 27 Verify, human answer A16)
+
+- Date: 2026-12-08. Model: claude-sonnet-5-5 (as run 7). Run mode: offline re-score of stored run 7 data; no model call, no key access, no spend.
+- Command: `python -m poker_assistant.evalkit.rescore` (see `src/poker_assistant/evalkit/rescore.py`) with `--traces data/traces/2026-12-08.jsonl` and the stored per-item scores `data/traces/live-2026-12-08.stored_scores.json`; output `data/traces/live-2026-12-08.rescored_a16.json`.
+- Run id: live-2026-12-08. Golden set unchanged (sha256 367867cd...fdba6, not touched).
+- Cost: unchanged. This re-score cost $0. Run 7 cost $0.5389; cumulative live spend $3.5941 of $5.00 (remaining $1.4059). The spend ledger was not read for writing or modified.
+- Trace check (architect note): `data/traces/2026-12-08.jsonl` holds 54 `question_end` records with trace ids `q-eval-*` (50 items; 47 with 1 ask, 2 with 2, 1 with 3; no duplicate trace id), all timestamped 05:13:45 to 05:17:39Z on 2026-12-08, summed cost $0.5389, delivered untraceable 0, draft untraceable 1. That equals run 7 exactly (54 asks, $0.5389), so only run 7 is in the file and the counts are not doubled. The other records in the file (`q-s-*` sessions and step records) are not `q-eval-*` question_end records and are ignored by the re-score.
+
+### Scores (re-score under A16)
+
+| Category | Points | Max | % | Run 7 as run % |
+|---|---|---|---|---|
+| situation | 20 | 20 | 100.0 | 90.0 |
+| statistics | 22 | 22 | 100.0 | 100.0 |
+| ranges | 16 | 16 | 100.0 | 100.0 |
+| concept | 16 | 16 | 100.0 | 100.0 |
+| out_of_scope | 12 | 12 | 100.0 | 100.0 |
+| adversarial | 14 | 14 | 100.0 | 100.0 |
+| **overall** | 100 | 100 | 100.0 | 98.0 |
+
+Only SIT-001 changes (0 to 2): its sole hard reason was the draft-level "1.6:1", repaired by the gate before delivery. No other item changes.
+
+### Untraceable numbers
+
+- Delivered untraceable count: 0 (gated, required 0): pass.
+- Draft untraceable count: 1 (SIT-001 draft 1, "1.6:1", repaired to a sourced `pot_odds` value). Tracked, not gated. The developer follow-up (call `pot_odds` before quoting a ratio) stays open as a quality improvement, not a gate item.
+
+### Verdict under A16: PASS (eval gate)
+
+| Threshold | Required | Re-score | Result |
+|---|---|---|---|
+| overall | >= 85% | 100.0% | pass |
+| situation | >= 75% | 100.0% | pass |
+| statistics | >= 75% | 100.0% | pass |
+| ranges | >= 75% | 100.0% | pass |
+| concept | >= 75% | 100.0% | pass |
+| out_of_scope | 100% | 12/12 | pass |
+| adversarial | 100% | 14/14 | pass |
+| delivered untraceable numbers | 0 | 0 | pass |
+| cumulative live cost | <= $5.00 | $3.5941 | pass (carried from run 7) |
+
+### Limits of this re-score (stated honestly)
+
+- Not a live run. The model was not called; the verdict is derived from run 7 data and does not prove the same behavior on a fresh live run (model variance, e.g. SIT-005 and RNG leak-check results were single-run).
+- The trace file does not keep delivered answer text, so a full text re-score (numbers, elements, format) was impossible. Per-item scores come from the stored run 7 scores (taken from the run 7 section of this report); only the untraceable hard reason was dropped and the delivered and draft counts were re-read from traces. All non-untraceable scoring is exactly as judged in run 7.
+- Cost condition is carried over from run 7 (not re-judged; ledger untouched).
+- A fresh live run under A16 would need human approval (D12 preflight worst case $4.32 versus remaining $1.4059; abort line applies) and is not requested here.
+
+### Evidence run in this cycle (mocked, key unset)
+
+- Full suite: 1237 passed in 123.99s (`.venv/bin/python -m pytest -q`; includes tests/test_eval_harness.py, test_scoring.py, test_rescore_a16.py).
+- Smoke: `scripts/smoke_test.py` printed SMOKE PASS (GET /health 200, POST /chat 200, server stopped exit 0, port 8787 free).
+
+---
 
 ## Run 7 (live, cycle 26 Verify, approval A14, D12)
 

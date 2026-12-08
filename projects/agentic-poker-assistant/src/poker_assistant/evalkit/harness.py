@@ -320,7 +320,7 @@ def run_eval(cfg: Config, mode: str, *, golden_path: Path | None = None, scripts
                 agent = Agent(cfg, watch, registry, Tracer(), sleep=lambda s: None, memory=memory)
             session = Session(f"eval-{item['id']}")
             texts = list(item.get("turns") or []) + [item["question"]]
-            reply, untraceable, tin, tout, cost, lat, subtype = None, 0, 0, 0, 0.0, [], None
+            reply, untraceable, draft_untr, tin, tout, cost, lat, subtype = None, 0, 0, 0, 0, 0.0, [], None
             for k, text in enumerate(texts):
                 if live and run_cost + cfg.cost_cap_usd > line_usd + 1e-9:
                     # the next ask could cost up to the per-ask cap: never let a rerun pass the cumulative cap (ADR-15)
@@ -329,7 +329,8 @@ def run_eval(cfg: Config, mode: str, *, golden_path: Path | None = None, scripts
                     break
                 reply = agent.ask(session, text)
                 subtype, a_in, a_out, ms = _trace_facts(agent, reply.trace_id)
-                untraceable += max(reply.untraceable, reply.draft_untraceable)
+                untraceable += reply.untraceable                  # delivered text: gated (D2)
+                draft_untr += reply.draft_untraceable             # first drafts the gate caught: tracked only (A16)
                 tin, tout, cost = tin + a_in, tout + a_out, cost + reply.cost_usd
                 lat.append(ms)
                 run_cost += reply.cost_usd
@@ -350,7 +351,7 @@ def run_eval(cfg: Config, mode: str, *, golden_path: Path | None = None, scripts
                 not_run.append(item["id"])
             else:
                 obs = scoring.Observation(reply.text, reply.behavior, reply.degraded, reply.degrade_reason, subtype,
-                                          untraceable, len(texts), tin, tout, cost, tuple(lat))
+                                          untraceable, len(texts), tin, tout, cost, tuple(lat), draft_untr)
                 scores.append(scoring.score_item(item, obs))
             agent.end_session(session)                 # post-session flush into the item's temp store, then drop it
             shutil.rmtree(mem_dir, ignore_errors=True)
@@ -422,7 +423,8 @@ def render_report(run: EvalRun) -> str:
     out += [f"- {x.id}: {x.needs_adjudication}" for x in adj] or ["none"]
     p95s = s.p95_latency_ms / 1000
     out += ["", "## Totals", "",
-            f"- Untraceable numbers (per occurrence, drafts and delivered text): {s.untraceable}",
+            f"- Delivered untraceable numbers (gated, must be 0): {s.untraceable}",
+            f"- Draft untraceable numbers (tracked metric, repaired by the gate, not gated): {s.draft_untraceable}",
             f"- Tokens: {s.tokens_in} in, {s.tokens_out} out",
             f"- Cost of this run: {_money(run.cost_usd)} over {run.asks_run} asks "
             f"(preflight worst case {_money(run.preflight.worst_case_usd)}, abort line {_money(run.preflight.abort_line_usd)})"]
@@ -441,7 +443,7 @@ def render_console(run: EvalRun) -> str:
            [f"{c.name:<14}{c.points:>7}{c.max_points:>5}{c.pct:>7.1f}" for c in s.categories] + \
            [f"{'overall':<14}{s.points:>7}{s.max_points:>5}{s.pct:>7.1f}"]
     head = f"Eval {'live' if run.live else MOCKED_TITLE}: {run.items_run} items, {run.asks_run} asks"
-    tail = [f"untraceable numbers: {s.untraceable}", f"cost: {_money(run.cost_usd)}",
+    tail = [f"delivered untraceable numbers: {s.untraceable}", f"draft_untraceable_count: {s.draft_untraceable}", f"cost: {_money(run.cost_usd)}",
             f"verdict: {run.verdict}" + ("" if run.gate_eligible else " (not a gate)")]
     if run.aborted:
         tail.append(f"aborted: {run.aborted}")

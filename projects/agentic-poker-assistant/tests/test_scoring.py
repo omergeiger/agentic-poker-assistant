@@ -312,7 +312,7 @@ def test_untraceable_total_must_be_zero_and_live_cost_cap_is_cumulative():
     scores = make_scores({})
     scores[0] = ItemScore(scores[0].id, scores[0].category, 2, "answer", "answer", untraceable=2)
     s = summarize(scores)
-    assert s.untraceable == 2 and [c.name for c in s.failing_conditions] == ["untraceable numbers = 0"]
+    assert s.untraceable == 2 and [c.name for c in s.failing_conditions] == ["delivered untraceable numbers = 0"]
     clean = make_scores({})
     assert summarize(clean, live=True, total_cost_usd=5.0).verdict == "PASS"
     over = summarize(clean, live=True, total_cost_usd=5.01)

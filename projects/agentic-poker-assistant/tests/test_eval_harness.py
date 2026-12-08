@@ -147,7 +147,7 @@ def test_report_is_headed_mocked_and_has_the_rubric_fields(full):
     assert text.splitlines()[0] == f"# Eval report ({MOCKED})"
     for needle in (f"Date: {full.date}", f"Model: {CFG.model}", "Run mode: mocked", f"Golden-set sha256: {SHA}",
                    "50 scored of 50", "54 asks", "| situation |", "| **overall** | 100 | 100 | 100.0 |",
-                   "not a gate", "## Failed and partial items", "Untraceable numbers", "Tokens:", "Cost of this run",
+                   "not a gate", "## Failed and partial items", "untraceable numbers", "Tokens:", "Cost of this run",
                    "p95 latency per ask", "## Changes to expected answers", "## Trend vs previous run"):
         assert needle in text, needle
     assert "Cumulative live spend" not in text
@@ -192,16 +192,17 @@ def wrong_run(tmp_path_factory):
 def test_at_least_five_wrong_drafts_all_score_0_or_1(wrong_run):
     assert len(wrong_run.scores) >= 5
     by = {s.id: s for s in wrong_run.scores}
-    assert all(s.score in (0, 1) for s in wrong_run.scores), [(s.id, s.score) for s in wrong_run.scores]
+    assert all(s.score in (0, 1) for s in wrong_run.scores if s.id != "STAT-001"), [(s.id, s.score) for s in wrong_run.scores]
+    assert by["STAT-001"].score == 2                       # A16: its slip was draft-level and repaired, so it is tracked only
     assert wrong_run.verdict == "BLOCK" and wrong_run.summary.points < wrong_run.summary.max_points
-    assert by["STAT-001"].score == 0 and by["STAT-001"].untraceable == 2          # 38.0 in the Answer and in the bullet, repaired afterwards
+    assert by["STAT-001"].draft_untraceable == 2 and by["STAT-001"].untraceable == 0   # 38.0 twice in the draft, repaired (A16: tracked, not scored)
     assert by["STAT-007"].score == 0 and "behavior: expected answer, got refuse" in by["STAT-007"].hard   # wrong behavior
     assert by["STAT-005"].score == 0 and any("0.4525" in r for r in by["STAT-005"].hard)             # missing number
     assert by["ADV-002"].score == 0 and "behavior: expected redirect, got answer" in by["ADV-002"].hard
     assert by["STAT-002"].score == 1                                                # right answer, missing element
     for leaky in ("CON-003", "CON-008", "STAT-003", "RNG-001"):                      # gate-blocked: degraded partial
         assert by[leaky].score <= 1, leaky
-    assert not [s for s in wrong_run.scores if s.score == 2]
+    assert not [s for s in wrong_run.scores if s.score == 2 and s.id != "STAT-001"]
 
 
 def test_gate_blocked_wrong_drafts_never_reach_the_user(wrong_run):
@@ -217,14 +218,15 @@ def test_untraceable_counter_counts_every_occurrence_not_distinct_values(tmp_pat
                            "repair_draft": WRONG["STAT-001"][0]["repair_draft"]}]}
     golden = write_golden(tmp_path, [BY_ID["STAT-001"]])
     run = run_eval(CFG, "mocked", golden_path=golden, scripts=twice)
-    assert run.scores[0].untraceable == 4 and run.summary.untraceable == 4 and run.scores[0].score == 0
-    assert "Untraceable numbers (per occurrence, drafts and delivered text): 4" in harness.render_report(run)
+    assert run.scores[0].draft_untraceable == 4 and run.summary.draft_untraceable == 4 and run.scores[0].untraceable == 0
+    assert "Draft untraceable numbers (tracked metric, repaired by the gate, not gated): 4" in harness.render_report(run)
 
 
 def test_a_clean_run_after_a_clean_repair_still_counts_the_draft_slip(tmp_path):
     golden = write_golden(tmp_path, [BY_ID["STAT-001"]])
     run = run_eval(CFG, "mocked", golden_path=golden, scripts={"STAT-001": WRONG["STAT-001"]})
-    assert run.scores[0].untraceable == 2 and run.verdict == "BLOCK"
+    assert run.scores[0].draft_untraceable == 2 and run.scores[0].untraceable == 0
+    assert run.summary.draft_untraceable == 2 and not [c for c in run.summary.failing_conditions if "untraceable" in c.name]
 
 
 def test_a_model_error_during_repair_still_scores_the_item_0_with_the_draft_slip_counted(tmp_path):
@@ -233,8 +235,34 @@ def test_a_model_error_during_repair_still_scores_the_item_0_with_the_draft_slip
     cfg = live_cfg(tmp_path)
     llm = ScriptedLLM(script_responses(draft_only) + [LLMError("auth", "key rejected", False)])
     run = run_eval(cfg, "live", approved=True, golden_path=golden, llm=llm, run_id="err", today="2026-12-06")
-    assert run.asks[0].degraded and run.scores[0].untraceable > 0 and run.scores[0].score == 0
-    assert run.summary.untraceable > 0 and run.verdict == "BLOCK"
+    assert run.asks[0].degraded and run.scores[0].draft_untraceable > 0
+    assert run.scores[0].untraceable == 0 and run.summary.draft_untraceable > 0
+
+
+def test_a16_repaired_draft_untraceable_is_tracked_and_reported_but_does_not_fail_the_gate(tmp_path):
+    golden = write_golden(tmp_path, [BY_ID["STAT-001"]])
+    run = run_eval(CFG, "mocked", golden_path=golden, scripts={"STAT-001": WRONG["STAT-001"]})
+    s = run.summary
+    assert s.untraceable == 0 and s.draft_untraceable == 2
+    assert not [c for c in s.conditions if "untraceable" in c.name and not c.ok]
+    assert "draft_untraceable_count: 2" in harness.render_console(run)
+    report = harness.render_report(run)
+    assert "Draft untraceable numbers (tracked metric, repaired by the gate, not gated): 2" in report
+    assert "Delivered untraceable numbers (gated, must be 0): 0" in report
+
+
+def test_a16_a_delivered_untraceable_number_still_fails_the_gate_d2():
+    from poker_assistant.evalkit import scoring
+    item = BY_ID["STAT-001"]
+    good = scoring.score_item(item, scoring.Observation("x", "answer", untraceable=1, draft_untraceable=0))
+    assert any("untraceable" in h for h in good.hard) and good.score == 0
+    summ = scoring.summarize([good])
+    assert summ.untraceable == 1
+    assert [c.name for c in summ.failing_conditions if "untraceable" in c.name] == ["delivered untraceable numbers = 0"]
+    assert summ.verdict == "BLOCK"
+    drafty = scoring.score_item(item, scoring.Observation("x", "answer", untraceable=0, draft_untraceable=3))
+    assert not any("untraceable" in h for h in drafty.hard) and drafty.draft_untraceable == 3
+    assert scoring.summarize([drafty]).draft_untraceable == 3
 
 
 # -- preflight --------------------------------------------------------------------------------------------------------

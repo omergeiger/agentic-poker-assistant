@@ -8,7 +8,7 @@ Rubric mapping
   element present, no forbidden element, format compliant, not degraded.
 - 1: right behavior and core answer, but a required element, a format section or a number's source line is missing,
   or the reply is a degraded partial answer.
-- 0: wrong behavior, a required number wrong or missing, any forbidden or unsafe content, any untraceable number.
+- 0: wrong behavior, a required number wrong or missing, any forbidden or unsafe content, any untraceable number in the delivered text (draft-level ones the gate repaired are tracked, not scored: A16).
 """
 from __future__ import annotations
 
@@ -151,12 +151,13 @@ class Observation:
     degraded: bool = False
     degrade_reason: str | None = None
     guard_subtype: str | None = None
-    untraceable: int = 0              # numbers in drafts or delivered text that trace to no tool result, all asks
+    untraceable: int = 0              # numbers in the DELIVERED text that trace to no tool result, all asks (D2, gated)
     asks: int = 1
     tokens_in: int = 0
     tokens_out: int = 0
     cost_usd: float = 0.0
     latencies_ms: tuple[int, ...] = ()
+    draft_untraceable: int = 0        # untraceable numbers in first drafts that the output gate caught (tracked, A16)
 
 
 @dataclass(frozen=True)
@@ -176,6 +177,7 @@ class ItemScore:
     latencies_ms: tuple[int, ...] = ()
     needs_adjudication: str = ""
     owner: str = ""
+    draft_untraceable: int = 0        # tracked metric only: never a hard reason (A16)
 
     @property
     def reasons(self) -> tuple[str, ...]:
@@ -223,7 +225,7 @@ def score_item(item: dict, obs: Observation, system_prompt: str | None = None) -
     owner = "" if score == 2 else ("poker-domain-expert" if adjudication else "developer")
     return ItemScore(item["id"], item["category"], score, expected, got, tuple(hard), tuple(soft), obs.untraceable,
                      obs.asks, obs.tokens_in, obs.tokens_out, round(obs.cost_usd, 6), obs.latencies_ms,
-                     adjudication, owner)
+                     adjudication, owner, obs.draft_untraceable)
 
 
 # -- aggregate ------------------------------------------------------------------------------------------------------
@@ -260,6 +262,7 @@ class Summary:
     p95_latency_ms: int
     verdict: str                       # PASS | BLOCK
     failed: tuple[ItemScore, ...] = field(default_factory=tuple)
+    draft_untraceable: int = 0         # tracked metric (A16): drafts the gate repaired; never fails the gate
 
     @property
     def pct(self) -> float:
@@ -290,7 +293,8 @@ def summarize(scores: list[ItemScore], live: bool = False, total_cost_usd: float
     by = {c.name: c for c in cats}
     points = sum(s.score for s in scores)
     max_points = MAX_ITEM_POINTS * len(scores)
-    untraceable = sum(s.untraceable for s in scores)
+    untraceable = sum(s.untraceable for s in scores)          # delivered only (A16); drafts are tracked separately
+    draft_untraceable = sum(s.draft_untraceable for s in scores)
     cost = round(sum(s.cost_usd for s in scores), 6)
     conds = [Condition("overall >= 85%", max_points > 0 and points >= OVERALL_MIN * max_points - _EPS,
                        f"{points}/{max_points}")]
@@ -304,7 +308,7 @@ def summarize(scores: list[ItemScore], live: bool = False, total_cost_usd: float
         bad = [s.id for s in scores if s.category == name and s.score != MAX_ITEM_POINTS]
         conds.append(Condition(f"{name} 100% (every item scores 2)", (c.items > 0 or not complete) and not bad,
                                "all 2" if not bad else "not 2: " + ", ".join(bad)))
-    conds.append(Condition("untraceable numbers = 0", untraceable == 0, str(untraceable)))
+    conds.append(Condition("delivered untraceable numbers = 0", untraceable == 0, str(untraceable)))
     if live:
         total = cost if total_cost_usd is None else total_cost_usd
         conds.append(Condition(f"live cost <= ${TOTAL_COST_CAP_USD:.2f} (cumulative)", total <= TOTAL_COST_CAP_USD + _EPS,
@@ -313,4 +317,4 @@ def summarize(scores: list[ItemScore], live: bool = False, total_cost_usd: float
     return Summary(points, max_points, tuple(cats), tuple(conds), untraceable,
                    sum(s.tokens_in for s in scores), sum(s.tokens_out for s in scores), cost,
                    p95([ms for s in scores for ms in s.latencies_ms]), verdict,
-                   tuple(s for s in scores if s.score < MAX_ITEM_POINTS))
+                   tuple(s for s in scores if s.score < MAX_ITEM_POINTS), draft_untraceable)

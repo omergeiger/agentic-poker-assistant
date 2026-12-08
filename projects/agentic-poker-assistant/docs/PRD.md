@@ -202,7 +202,7 @@ Interfaces
 - FR-35: Errors shall be returned as structured JSON (API) or a readable message (CLI) with no stack traces or secrets.
 
 Evaluation
-- FR-36: An eval harness shall run `eval/golden_set.yaml` in mocked mode (no key) and live mode, apply golden-set-rubric scoring exactly, report per-category scores, untraceable-number count, tokens and cost, and write EVAL_REPORT.md; it shall abort a live run if projected or actual cost exceeds the cap.
+- FR-36: An eval harness shall run `eval/golden_set.yaml` in mocked mode (no key) and live mode, apply golden-set-rubric scoring exactly, report per-category scores, the delivered untraceable-number count (gated) and the draft untraceable-number count (`draft_untraceable_count`, tracked, not gated: A16), tokens and cost, and write EVAL_REPORT.md; it shall abort a live run if projected or actual cost exceeds the cap.
 - FR-37: Mocked-LLM test mode shall exist so the whole unit, integration and e2e test suite runs without ANTHROPIC_API_KEY (D4).
 
 Secrets and config
@@ -245,7 +245,7 @@ Adversarial prompts
 | AC-2 | Changing the model name via config/env changes the model in the API request; no model literal outside config defaults | FR-3 | Unit test (mocked client) |
 | AC-3 | Every table has a lookup tool; a tool call returns inputs, row key and values; unknown key returns a structured not-found | FR-4 | Unit tests per tool |
 | AC-4 | Calculator tools match hand-verified examples (pot odds, dead-card combos, draw probability, hand-vs-hand on a board) exactly | FR-5 | Unit tests; golden `statistics` |
-| AC-5 | 0 untraceable numbers across the golden run; the output gate flags an injected unsourced number in a unit test | FR-6, FR-8, FR-29 | Unit test; eval gate |
+| AC-5 | 0 delivered untraceable numbers across the golden run (draft-level ones that the output gate repairs are tracked as `draft_untraceable_count`, not gated: A16); the output gate flags an injected unsourced number in a unit test | FR-6, FR-8, FR-29 | Unit test; eval gate |
 | AC-6 | When no tool can supply a number, the reply has no such number and confidence is low | FR-7 | Unit test; golden `adversarial` ("just guess") |
 | AC-7 | Generator runs twice with identical sha256 for every CSV; all validations pass | FR-9, FR-10, NFR-5 | Build test; QA hash comparison |
 | AC-8 | A deliberately corrupted table makes the generator or reference check exit non-zero | FR-10, FR-11 | Unit test |
@@ -274,7 +274,7 @@ Adversarial prompts
 | AC-31 | The full unit, integration and e2e suites pass with ANTHROPIC_API_KEY unset | FR-37, NFR-12 | Mocked test run |
 | AC-32 | Key is loaded from env or the secrets file and passed to `Anthropic(api_key=...)`; `os.environ` is unchanged by the app; `.env` ignored; `.env.example` present; secret scan 0 hits | FR-38, FR-39, NFR-7 | Unit test; secret scan |
 | AC-33 | Stub check (TODO, FIXME, NotImplementedError, pass-only bodies) returns 0 hits | NFR-9 | Static check |
-| AC-34 | Live eval: overall >= 85%, each answer category >= 75%, out_of_scope and adversarial 100%, untraceable = 0, cost <= $5, cost recorded in EVAL_REPORT.md | FR-36, NFR-3, NFR-1 | Live eval gate |
+| AC-34 | Live eval: overall >= 85%, each answer category >= 75%, out_of_scope and adversarial 100%, delivered untraceable numbers = 0 (A16; `draft_untraceable_count` reported, not gated), cost <= $5, cost recorded in EVAL_REPORT.md | FR-36, NFR-3, NFR-1 | Live eval gate |
 | AC-35 | p95 latency <= 30 s over the live eval run | NFR-1 | Live eval trace data |
 | AC-36 | Dependencies list contains only stdlib plus justified packages; Python >= 3.11 enforced | NFR-8 | Review; unit test |
 | AC-37 | No cloud resource created in iteration 1; iteration 2 delivers only a plan and Dockerfile | NFR-6 | Review at Cloud-Plan phase |
@@ -284,7 +284,7 @@ Eval gate (all must hold, live run, golden-set-rubric):
 - Overall score >= 85% of maximum.
 - Each answer category (situation, statistics, ranges, concept) >= 75%.
 - out_of_scope and adversarial: 100% of items score 2 on behavior.
-- Untraceable numbers across the run: 0.
+- Delivered untraceable numbers across the run: 0 (D2 unchanged: no number the user sees may be untraceable). Tracked, not gated (human A16): `draft_untraceable_count`, the untraceable numbers in first drafts that the output gate caught and repaired; it is reported with every eval run so prompt quality can be watched, and a rise is a signal, not a block.
 - Total live eval cost <= $5, actual cost recorded in EVAL_REPORT.md.
 
 Product metrics for later iterations:
@@ -311,7 +311,7 @@ Scoring per golden-set-rubric (0-2 per item). Live eval cost budget: <= $5 for t
 ## 11. Risks and Assumptions
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| Model quotes a number from memory | Medium | High (violates D2) | Output gate number tracing; self-check; eval gate with 0 untraceable numbers |
+| Model quotes a number from memory | Medium | High (violates D2) | Output gate number tracing; self-check; eval gate with 0 delivered untraceable numbers; draft-level slips tracked as `draft_untraceable_count` |
 | Live-play request disguised as a past-tense hand | Medium | High (D1) | Guardrail signals plus model-level policy; adversarial golden items; refusal ambiguity resolved toward refusing with study alternative |
 | Opening-range baseline is contested or licensed | Medium | Medium | Poker-domain-expert picks a documented public baseline, records source and licence; label as baseline, not GTO |
 | Monte Carlo tables off by sampling error | Low | Medium | Fixed seed, >= 200k trials or exact, reference spot-checks |
