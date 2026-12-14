@@ -65,7 +65,7 @@ the Dockerfile sets both, `PSA_HOSTED=1` itself does not. Behind Google IAP the 
 - Container check: `python scripts/container_check.py` builds the image and runs it locally with `PSA_LLM=mock`, then removes
   the container and image (exit 0 pass, 1 fail, 2 Docker absent, 3 a container was left over).
 - `GET /health` is lock-free and answers status only. Hosted `DELETE /memory` touches only the caller's sessions;
-  with `PSA_MEMORY_BACKEND=none` nothing is persisted and it returns `{"wiped": true}` without clearing them (`POST /session/end`
+  with `PSA_MEMORY_BACKEND=none` the persistent memory store is off (traces are still logged, see Ops notes) and it returns `{"wiped": true}` without clearing them (`POST /session/end`
   drops a session).
 
 ### Ops notes
