@@ -31,8 +31,8 @@ mode (`PSA_LLM=mock`) needs no key and no network. Never paste the key into chat
 ```
 
 `serve` accepts `--host` and `--port` (or `PSA_HOST`, `PSA_PORT`). Endpoints: `GET /health`, `POST /chat`
-(`{"session_id": "...", "message": "..."}`), `GET /memory`, `DELETE /memory`, `POST /session/end`. It binds localhost only and
-has no authentication. Without a key, `serve` still starts: `/health` reports `"llm": "no_key"` and `/chat` returns 503.
+(`{"session_id": "...", "message": "..."}`), `GET /memory`, `DELETE /memory`, `POST /session/end`. It binds 127.0.0.1 by default and has
+no authentication in local mode, also when `--host` binds another address: keep it on localhost. Without a key, `serve` still starts: `/health` reports `"llm": "no_key"` and `/chat` returns 503.
 
 ```
 curl -s localhost:8787/health
@@ -42,7 +42,8 @@ curl -s localhost:8787/chat -d '{"session_id":"me","message":"what is a flush dr
 ## Hosted API (iteration 2, paper design: `docs/DESIGN_HOSTED.md`)
 
 Hosted mode is off by default. It is switched on with `PSA_HOSTED=1` plus `PSA_IAP_AUDIENCE` (the IAP audience string; startup
-fails without it). Behind Google IAP the service reads the verified `x-goog-iap-jwt-assertion`; a missing or invalid identity is
+fails without it). Hosted mode also expects `PSA_MEMORY_BACKEND=none` (no persistent memory) and `PSA_TRACE_SINK=stdout`;
+the Dockerfile sets both, `PSA_HOSTED=1` itself does not. Behind Google IAP the service reads the verified `x-goog-iap-jwt-assertion`; a missing or invalid identity is
 401. Nothing here has been deployed; no cloud resource exists.
 
 - Notice: the log notice is a separate `notice` field of the `POST /session` reply, never part of an answer. Exact text:
@@ -63,7 +64,9 @@ fails without it). Behind Google IAP the service reads the verified `x-goog-iap-
   transcript in browser storage. Without a valid IAP identity `GET /` is 401.
 - Container check: `python scripts/container_check.py` builds the image and runs it locally with `PSA_LLM=mock`, then removes
   the container and image (exit 0 pass, 1 fail, 2 Docker absent, 3 a container was left over).
-- `GET /health` is lock-free and answers status only. Hosted `DELETE /memory` clears only the caller's sessions.
+- `GET /health` is lock-free and answers status only. Hosted `DELETE /memory` touches only the caller's sessions;
+  with `PSA_MEMORY_BACKEND=none` nothing is persisted and it returns `{"wiped": true}` without clearing them (`POST /session/end`
+  drops a session).
 
 ### Ops notes
 
