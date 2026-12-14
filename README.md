@@ -41,7 +41,10 @@ number. Details: [`docs/EVAL_REPORT.md`](projects/agentic-poker-assistant/docs/E
 
 ## Demo
 
-<!-- VISUAL: sample answer from one live ask -->
+One live ask (Claude Sonnet 5.5, 2026-12-14, cost about 0.02 USD). The figure comes from the draw-odds table, and the
+answer says which row:
+
+![A live answer to "I have a flush draw on the flop. What are my odds of hitting by the river?": 35.0% with 9 outs, sourced to table:draw_probs#flush_draw|flop->river](docs/images/live-ask-flush-draw.png)
 
 ## Quickstart
 
