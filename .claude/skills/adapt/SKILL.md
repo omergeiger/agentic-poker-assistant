@@ -43,7 +43,7 @@ Everything below exists only to fill the generated artifacts (see Generation). T
 - **Roles** - the 2-20 specialist sub-agents, each with a one-line responsibility. (All become sub-agents.)
 - **Hard constraints / standing directives** - non-negotiables: exclusions, quality bars, anything needing human sign-off.
 
-**Propose-and-confirm - infer from the request + the worked cases in `.dev-docs/example_cases.md`, then let the human correct:**
+**Propose-and-confirm - infer from the request + the worked cases in the template's [example_cases.md](https://github.com/omergeiger/adaptable-agent-team/blob/main/.dev-docs/example_cases.md), then let the human correct:**
 - **Project name** (kebab-case slug, usually derivable from the domain).
 - **Phases** (e.g. Explore → Draft → Review → Ship).
 - **Deliverable format & location** under `projects/<name>/`.
@@ -224,4 +224,4 @@ Agent files, skill files, and `PROMPT.md` are **repo-global** - adapting a new d
    - Run `.venv/bin/python loop.py` to start the first cycle (`single_cycle: true` recommended for the first run).
    - Edit `human_directives.md` between cycles to steer the team.
 
-For worked end-to-end examples of completed setups, see `.dev-docs/example_cases.md`.
+For worked end-to-end examples of completed setups, see the template's [example_cases.md](https://github.com/omergeiger/adaptable-agent-team/blob/main/.dev-docs/example_cases.md).
