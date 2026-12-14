@@ -16,8 +16,8 @@ missing: memory then uses the local JSONL file).
 
 ## API key
 
-Live mode needs `ANTHROPIC_API_KEY` in the environment, or in `a local key file outside the repo` (outside the
-repo; `.env.example` shows the variable name with a placeholder). The project does not read a `.env` in its own tree. Mock
+Live mode needs `ANTHROPIC_API_KEY` in the environment, or a `KEY=VALUE` file outside the repo whose path is in
+`POKER_ASSISTANT_KEY_FILE` (`.env.example` shows the variable name with a placeholder). There is no default key file. The project does not read a `.env` in its own tree. Mock
 mode (`PSA_LLM=mock`) needs no key and no network. Never paste the key into chat, docs or commands.
 
 ## Run

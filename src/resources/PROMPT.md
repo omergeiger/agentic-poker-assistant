@@ -38,7 +38,7 @@ The team builds a working prototype of a poker study assistant agent. Squad: `pr
   - **Deploy-Local:** `devops-engineer` -> `qa-engineer` (independent smoke-test rerun).
   - **Cloud-Plan:** `devops-engineer` -> `architect` (review).
 - **Routing failures:** code defects -> `developer`; wrong expected answer or poker error -> `poker-domain-expert` (written justification required to change an expected answer); design gap -> `architect`; scope question -> `product-manager` or the human.
-- **Live eval and the API key (D4, D9, D10):** before delegating a live eval, have `qa-engineer` check only whether the key is available (never its value). If unavailable, do not run it: raise an Open Question asking the human to provide the key via env var or `a local key file outside the repo`, and append a `block` Loop Signal.
+- **Live eval and the API key (D4, D9, D10):** before delegating a live eval, have `qa-engineer` check only whether the key is available (never its value). If unavailable, do not run it: raise an Open Question asking the human to provide the key via env var or a local key file outside the repo (`POKER_ASSISTANT_KEY_FILE`), and append a `block` Loop Signal.
 
 ### 4. Synthesize
 

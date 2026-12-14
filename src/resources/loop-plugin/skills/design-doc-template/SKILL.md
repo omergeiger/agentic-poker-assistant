@@ -54,7 +54,7 @@ Each dependency with why the standard library is not enough (D3). Python version
 
 ## 7. Configuration
 | Key | Env var | Default | Purpose |  (model name, budgets, paths, ports, log level)
-Secrets: ANTHROPIC_API_KEY from env, else a local key file outside the repo; passed explicitly
+Secrets: ANTHROPIC_API_KEY from env, else a local key file outside the repo (POKER_ASSISTANT_KEY_FILE); passed explicitly
 to the client; never written to os.environ or files.
 
 ## 8. Observability

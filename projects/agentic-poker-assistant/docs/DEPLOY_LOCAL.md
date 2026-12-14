@@ -37,8 +37,8 @@ starts: `/health` reports `"llm": "no_key"` and `/chat` returns 503.
 ## Where the key comes from (D4, D9)
 
 In live mode the app reads `ANTHROPIC_API_KEY` from the process environment first, then from
-`a local key file outside the repo` (a `KEY=VALUE` file outside the repo; `.env.example` shows the variable
-name with a placeholder). The key is held in memory only: never written to `os.environ`, a file, a log or a trace. The
+the file named by `POKER_ASSISTANT_KEY_FILE` (a `KEY=VALUE` file outside the repo; `.env.example` shows the variable
+name with a placeholder). There is no default key file. The key is held in memory only: never written to `os.environ`, a file, a log or a trace. The
 project does not read a `.env` inside the tree; `.env` and `.venv/` are git-ignored anyway. Never set `ANTHROPIC_API_KEY` in a shell profile, Claude settings or any committed file, and do not paste it into
 chat, docs or commands. The test suite and the smoke test run with the key removed from the environment.
 

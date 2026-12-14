@@ -206,7 +206,7 @@ Evaluation
 - FR-37: Mocked-LLM test mode shall exist so the whole unit, integration and e2e test suite runs without ANTHROPIC_API_KEY (D4).
 
 Secrets and config
-- FR-38: The API key shall be loaded from env var `ANTHROPIC_API_KEY` or, if unset, from `a local key file outside the repo`, and passed explicitly as `Anthropic(api_key=...)`; the app shall never write it to `os.environ`, files, logs or traces (D4, D9).
+- FR-38: The API key shall be loaded from env var `ANTHROPIC_API_KEY` or, if unset, from a local key file outside the repo named by `POKER_ASSISTANT_KEY_FILE`, and passed explicitly as `Anthropic(api_key=...)`; the app shall never write it to `os.environ`, files, logs or traces (D4, D9).
 - FR-39: If no key is available the live paths shall fail with a clear message, and mocked paths shall still work.
 
 ## 6. Non-Functional Requirements

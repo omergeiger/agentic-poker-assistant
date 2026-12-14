@@ -36,7 +36,7 @@ Defines the checks that stand between phases. A gate either passes with evidence
 - Evidence is required: the exact command and its summary output, pasted in the report.
 - Never lower a threshold, skip a test, mark a test xfail, or edit an expected answer to pass a gate. Changing an expected answer requires the poker-domain-expert's written justification recorded in EVAL_REPORT.md.
 - A mocked-LLM eval is a harness check only; it never satisfies the Verify eval gate.
-- If ANTHROPIC_API_KEY is unavailable when the live eval is due, the gate is blocked: raise an Open Question and stop (D4). Check availability without reading the value, e.g. `test -n "$ANTHROPIC_API_KEY" || test -f a local key file outside the repo`.
+- If ANTHROPIC_API_KEY is unavailable when the live eval is due, the gate is blocked: raise an Open Question and stop (D4). Check availability without reading the value, e.g. `test -n "$ANTHROPIC_API_KEY" || test -f "$POKER_ASSISTANT_KEY_FILE"`.
 - A failed gate keeps the current phase; the orchestrator routes the fix (code -> developer, poker content -> poker-domain-expert, design -> architect).
 
 ## When to Apply
