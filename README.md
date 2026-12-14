@@ -27,13 +27,14 @@ or redirects requests outside poker study, prompt-injection attempts and gamblin
 General chatbots quote poker math from memory and are often wrong. Here the model (Claude, through the Anthropic API)
 plans the answer and picks the tools, but it does not supply the figures:
 
-- **Tables**, computed by exact enumeration and checked against references: preflop equity vs a random hand,
-  heads-up matchups, hand-category odds, draw odds, outs to equity, pot odds and combos; plus baseline opening
+- **Tables**, computed by exact enumeration (preflop equity vs a random hand: a seeded Monte Carlo estimate, 2 million
+  samples per hand) and checked against references: preflop equity vs a random hand, heads-up matchups, hand-category odds, draw odds, outs to equity, pot odds and combos; plus baseline opening
   ranges by position (`projects/agentic-poker-assistant/data/tables/`).
 - **Calculators**: pot odds, required equity, EV of a call, SPR, combos with dead cards, draw probability, and hand
   vs hand or hand vs range equity from a small C helper.
-- **An output gate** checks every draft before you see it. Each number must trace to a tool result from this turn or
-  to your own message. A draft that fails is repaired once; if it still fails, you get "I can't answer that reliably"
+- **An output gate** checks every draft before you see it. Each number must match a value in a tool result from this
+  turn or in your own message, and each cited source must be a table or tool used this turn (the gate does not check
+  that the cited row is the one that produced the number). A draft that fails is repaired once; if it still fails, you get "I can't answer that reliably"
   instead of an unsourced figure.
 
 On the 50-question golden set, the last live run (2026-12-08) scored 98 of 100 points and delivered no untraceable
@@ -74,7 +75,8 @@ outside the repo and set `POKER_ASSISTANT_KEY_FILE` to its path. Then:
 .venv/bin/python -m poker_assistant serve        # HTTP API on 127.0.0.1:8787
 ```
 
-Each question is capped at a small cost (`cost_cap_usd`, default 0.08 USD, in `config/default.yaml`). The full
+Each question has a cost cap (`cost_cap_usd`, default 0.08 USD, in `config/default.yaml`). It is checked before every
+model call against an estimate, so the last call can take the actual cost slightly over it. The full
 guide, with the HTTP endpoints, memory commands, the live-play policy and the hosted mode, is the product README:
 [`projects/agentic-poker-assistant/README.md`](projects/agentic-poker-assistant/README.md).
 
