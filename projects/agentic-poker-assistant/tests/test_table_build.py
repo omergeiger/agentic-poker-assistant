@@ -199,3 +199,19 @@ def test_committed_tables_match_independent_known_values():
     assert cat[("7card", "two_pair")] == 31_433_400 and cat[("7card", "trips")] == 6_461_620
     assert cat[("5card", "pair")] == 1_098_240
     assert Fraction(cat[("7card", "flush")], math.comb(52, 7)) == Fraction(4_047_644, 133_784_560)
+
+
+def test_rebuild_with_unchanged_tables_keeps_the_manifest_timestamp(tmp_path):
+    from poker_assistant.table_build import keep_unchanged_timestamp
+    old = {"generator": "g", "generated_at": "2026-01-01T00:00:00Z", "tables": {"a": {"sha256": "x"}}}
+    path = tmp_path / "MANIFEST.json"
+    path.write_text(json.dumps(old))
+    same = {"generator": "g", "generated_at": "2026-12-14T00:00:00Z", "tables": {"a": {"sha256": "x"}}}
+    keep_unchanged_timestamp(same, path)
+    assert same["generated_at"] == "2026-01-01T00:00:00Z"
+    changed = {"generator": "g", "generated_at": "2026-12-14T00:00:00Z", "tables": {"a": {"sha256": "y"}}}
+    keep_unchanged_timestamp(changed, path)
+    assert changed["generated_at"] == "2026-12-14T00:00:00Z"
+    fresh = {"generator": "g", "generated_at": "2026-12-14T00:00:00Z", "tables": {}}
+    keep_unchanged_timestamp(fresh, tmp_path / "missing.json")
+    assert fresh["generated_at"] == "2026-12-14T00:00:00Z"

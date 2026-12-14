@@ -298,6 +298,19 @@ def csv_bytes(table: str, rows: list[list[str]]) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
+def keep_unchanged_timestamp(manifest: dict, old_path: Path) -> None:
+    """If the manifest at old_path matches `manifest` apart from `generated_at`, reuse its timestamp, so a rebuild with
+    unchanged tables (e.g. scripts/setup.sh on a fresh clone) leaves the tracked MANIFEST.json as it was."""
+    try:
+        old = json.loads(old_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if isinstance(old, dict) and "generated_at" in old and \
+            {k: v for k, v in old.items() if k != "generated_at"} == \
+            {k: v for k, v in manifest.items() if k != "generated_at"}:
+        manifest["generated_at"] = old["generated_at"]
+
+
 def generate_all(out_dir: Path, binary: Path, source_dir: Path = DEFAULT_SOURCE_DIR,
                  trials: int = TRIALS_PER_HAND, workers: int | None = None,
                  log: Callable[[str], None] = lambda s: None) -> dict:
@@ -329,5 +342,6 @@ def generate_all(out_dir: Path, binary: Path, source_dir: Path = DEFAULT_SOURCE_
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "tables": tables,
     }
+    keep_unchanged_timestamp(manifest, out_dir / "MANIFEST.json")
     (out_dir / "MANIFEST.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return manifest
