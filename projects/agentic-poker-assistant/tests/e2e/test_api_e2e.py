@@ -21,7 +21,7 @@ TIMEOUT = 60
 
 
 def child_env(tmp_path, backend="mcp", **extra):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC", "PSA_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC", "PSA_", "POKER_ASSISTANT_"))}
     env.update(PYTHONPATH=str(ROOT / "src"), HOME=str(tmp_path / "home"), PSA_LLM="mock", PSA_MEMORY_BACKEND=backend,
                PSA_MEMORY_FILE=str(tmp_path / "memory.jsonl"), PSA_TRACE_DIR=str(tmp_path / "traces"),
                PSA_MCP_COMMAND=sys.executable, PSA_MCP_ARGS=str(FAKE), PSA_HOST="127.0.0.1", PSA_PORT="0")

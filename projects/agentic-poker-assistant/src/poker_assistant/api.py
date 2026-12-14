@@ -62,7 +62,7 @@ class Service:
     """All API behavior without any socket code, so handler tests and unit tests share it."""
 
     def __init__(self, cfg: Config, llm=None, env: Mapping[str, str] | None = None,
-                 secrets_file: Path = DEFAULT_SECRETS_FILE, err: TextIO | None = None,
+                 secrets_file: Path | None = DEFAULT_SECRETS_FILE, err: TextIO | None = None,
                  clock: Callable[[], float] = time.monotonic, verifier: JwtVerifier | None = None,
                  wall_clock: Callable[[], float] = time.time):
         self.cfg, self._err, self._clock = cfg, err or sys.stderr, clock
@@ -420,7 +420,7 @@ class _Terminated(Exception):
 
 
 def serve(cfg: Config, err: TextIO, out: TextIO, env: Mapping[str, str] | None = None, llm=None,
-          secrets_file: Path = DEFAULT_SECRETS_FILE, host: str | None = None, port: int | None = None) -> int:
+          secrets_file: Path | None = DEFAULT_SECRETS_FILE, host: str | None = None, port: int | None = None) -> int:
     """Run the server in the foreground until Ctrl-C or SIGTERM; flush sessions and close the memory store on every exit.
     Returns 0 after SIGTERM, 130 after Ctrl-C, 1 when the address cannot be bound."""
     service = Service(cfg, llm=llm, env=env, secrets_file=secrets_file, err=err)

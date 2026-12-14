@@ -33,7 +33,23 @@ def test_no_key_returns_none_and_require_raises_clear_message(tmp_path):
     assert load_api_key({sec.KEY_NAME: "  "}, write(tmp_path, f"{sec.KEY_NAME}=\n")) is None
     with pytest.raises(NoApiKeyError) as e:
         require_api_key({}, tmp_path / "missing.env")
-    assert str(e.value) == NO_KEY_MESSAGE and "a local key file outside the repo" in NO_KEY_MESSAGE
+    assert str(e.value) == NO_KEY_MESSAGE and sec.KEY_NAME in NO_KEY_MESSAGE and sec.KEY_FILE_VAR in NO_KEY_MESSAGE
+    assert ".secrets" not in NO_KEY_MESSAGE and "Projects" not in NO_KEY_MESSAGE
+
+
+def test_no_default_key_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert sec.DEFAULT_SECRETS_FILE is None
+    assert sec.key_file_path({}) is None
+    assert load_api_key({}) is None
+
+
+def test_key_file_named_by_env_var(tmp_path):
+    f = write(tmp_path, f"{sec.KEY_NAME}={FAKE}\n")
+    assert load_api_key({sec.KEY_FILE_VAR: str(f)}) == FAKE
+    assert load_api_key({sec.KEY_FILE_VAR: str(tmp_path / "missing.env")}) is None
+    assert load_api_key({sec.KEY_NAME: "from-env", sec.KEY_FILE_VAR: str(f)}) == "from-env"   # env var wins
+    assert load_api_key({sec.KEY_FILE_VAR: str(tmp_path / "missing.env")}, f) == FAKE        # explicit argument wins
 
 
 def test_os_environ_unchanged_by_loading(tmp_path):

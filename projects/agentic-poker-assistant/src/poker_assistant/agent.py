@@ -376,7 +376,7 @@ class Agent:
 
 
 def build_agent(cfg: Config, llm: LLM | None = None, tools: ToolRegistry | None = None, env=None,
-                secrets_file: Path = DEFAULT_SECRETS_FILE) -> Agent:
+                secrets_file: Path | None = DEFAULT_SECRETS_FILE) -> Agent:
     """Wire an agent. With an injected `llm` (tests, mocked eval) the key is never read. Live mode loads the key
     (NoApiKeyError with the user-facing message when absent), passes it explicitly to the client and to the tracer's
     redaction, and keeps it nowhere else."""

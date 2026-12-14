@@ -71,7 +71,7 @@ class Runtime:
 
     @classmethod
     def start(cls, cfg: Config, err: TextIO, env: Mapping[str, str] | None, llm=None,
-              secrets_file: Path = DEFAULT_SECRETS_FILE) -> "Runtime":
+              secrets_file: Path | None = DEFAULT_SECRETS_FILE) -> "Runtime":
         if llm is None and cfg.llm_mode == "mock":
             llm = MockPolicyLLM()
         agent = build_agent(cfg, llm=llm, env=env, secrets_file=secrets_file)   # live: the key check happens here
@@ -247,7 +247,7 @@ def run_wipe(rt: Runtime, yes: bool, stdin: TextIO, out: TextIO, err: TextIO) ->
 
 def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None, stdin: TextIO | None = None,
          stdout: TextIO | None = None, stderr: TextIO | None = None, cfg: Config | None = None, llm=None,
-         secrets_file: Path = DEFAULT_SECRETS_FILE) -> int:
+         secrets_file: Path | None = DEFAULT_SECRETS_FILE) -> int:
     """Run one CLI command and return its exit code. `env` defaults to the process environment (read-only: nothing is
     ever written to it); `cfg` and `llm` can be injected by tests."""
     stdin, out, err = stdin or sys.stdin, stdout or sys.stdout, stderr or sys.stderr

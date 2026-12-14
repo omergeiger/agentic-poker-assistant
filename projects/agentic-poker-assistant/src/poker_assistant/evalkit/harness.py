@@ -265,7 +265,7 @@ def run_eval(cfg: Config, mode: str, *, golden_path: Path | None = None, scripts
              limit: int | None = None, approved: bool = False, llm=None, tools: ToolRegistry | None = None,
              ledger: Path | None = None, today: str | None = None, run_id: str | None = None,
              abort_line: float | None = None, env: Mapping[str, str] | None = None,
-             secrets_file: Path = DEFAULT_SECRETS_FILE, log: Callable[[str], None] = lambda s: None) -> EvalRun:
+             secrets_file: Path | None = DEFAULT_SECRETS_FILE, log: Callable[[str], None] = lambda s: None) -> EvalRun:
     """Run the golden set (first `limit` items when given). Never raises for a model or tool failure; raises
     `EvalRefused` (approval, preflight, budget) or `NoApiKeyError` (live without a key) before any ask is made.
 
@@ -460,7 +460,7 @@ def write_report(run: EvalRun, path: Path) -> Path:
 # -- entry ----------------------------------------------------------------------------------------------------------
 
 def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None, out: TextIO | None = None,
-         cfg: Config | None = None, llm=None, secrets_file: Path = DEFAULT_SECRETS_FILE) -> int:
+         cfg: Config | None = None, llm=None, secrets_file: Path | None = DEFAULT_SECRETS_FILE) -> int:
     """`eval --mode mocked|live [--limit N] [--out PATH] [--approve-live]`. Exit 0 when every pass condition holds,
     1 for a BLOCK, 2 when the run was refused (no approval, preflight, no key, bad input)."""
     out = out or sys.stdout

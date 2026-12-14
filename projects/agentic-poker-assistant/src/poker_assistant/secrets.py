@@ -1,7 +1,8 @@
 """API key loading (D4, D9, FR-38, FR-39).
 
-The key comes from the process environment or from a local key file outside the repo. It is returned to
-the caller and never written to os.environ, a file, a log or a trace.
+The key comes from the ANTHROPIC_API_KEY environment variable or, if that is unset, from an optional KEY=VALUE file
+named by the POKER_ASSISTANT_KEY_FILE environment variable (kept outside the repo). There is no default file. The key
+is returned to the caller and never written to os.environ, a file, a log or a trace.
 """
 from __future__ import annotations
 
@@ -10,9 +11,10 @@ from pathlib import Path
 from typing import Mapping
 
 KEY_NAME = "ANTHROPIC_API_KEY"
-DEFAULT_SECRETS_FILE = Path.home() / ".agentic-poker-assistant.env"
-NO_KEY_MESSAGE = ("No Anthropic API key found. Set ANTHROPIC_API_KEY or create "
-                  "a local key file outside the repo")
+KEY_FILE_VAR = "POKER_ASSISTANT_KEY_FILE"
+DEFAULT_SECRETS_FILE: Path | None = None   # no default file: the path comes from KEY_FILE_VAR, or is passed explicitly
+NO_KEY_MESSAGE = ("No Anthropic API key found. Set ANTHROPIC_API_KEY, or set POKER_ASSISTANT_KEY_FILE "
+                  "to a KEY=VALUE file outside the repo that holds it")
 
 
 class NoApiKeyError(RuntimeError):
@@ -38,12 +40,24 @@ def parse_env_file(text: str) -> dict[str, str]:
     return out
 
 
-def load_api_key(env: Mapping[str, str] | None = None, secrets_file: Path = DEFAULT_SECRETS_FILE) -> str | None:
-    """Environment first, then the secrets file; None when neither holds a non-empty key."""
+def key_file_path(env: Mapping[str, str] | None = None, secrets_file: Path | None = DEFAULT_SECRETS_FILE) -> Path | None:
+    """The key file to read: the explicit argument, else the path in POKER_ASSISTANT_KEY_FILE, else None."""
+    if secrets_file is not None:
+        return Path(secrets_file)
+    env = os.environ if env is None else env
+    named = env.get(KEY_FILE_VAR, "").strip()
+    return Path(named).expanduser() if named else None
+
+
+def load_api_key(env: Mapping[str, str] | None = None, secrets_file: Path | None = DEFAULT_SECRETS_FILE) -> str | None:
+    """Environment first, then the key file (if any); None when neither holds a non-empty key."""
     env = os.environ if env is None else env
     value = env.get(KEY_NAME, "").strip()
     if value:
         return value
+    secrets_file = key_file_path(env, secrets_file)
+    if secrets_file is None:
+        return None
     try:
         text = Path(secrets_file).read_text(encoding="utf-8")
     except OSError:
@@ -51,7 +65,7 @@ def load_api_key(env: Mapping[str, str] | None = None, secrets_file: Path = DEFA
     return parse_env_file(text).get(KEY_NAME, "").strip() or None
 
 
-def require_api_key(env: Mapping[str, str] | None = None, secrets_file: Path = DEFAULT_SECRETS_FILE) -> str:
+def require_api_key(env: Mapping[str, str] | None = None, secrets_file: Path | None = DEFAULT_SECRETS_FILE) -> str:
     key = load_api_key(env, secrets_file)
     if key is None:
         raise NoApiKeyError()
