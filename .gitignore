@@ -17,3 +17,7 @@ INSTINCT-PATTERNS.md
 
 # /adapt scratch - the proposal preview is deleted on approval; ignore as a backstop
 *.tmp.md
+
+# Local secrets and test caches
+.env
+.pytest_cache/
